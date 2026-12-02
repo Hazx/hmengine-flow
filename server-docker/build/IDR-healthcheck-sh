@@ -1,0 +1,9 @@
+#!/bin/bash
+set -euo pipefail
+# 探测配置指定的本地 TCP 监听状态。
+config=/flow_server/run/config.json
+[[ -r $config ]] || exit 1
+listen=$(jq -er '.inbounds[0].listen' "$config")
+port=$(jq -er '.inbounds[0].listen_port' "$config")
+case "$listen" in 0.0.0.0) listen=127.0.0.1 ;; ::) listen=::1 ;; esac
+timeout 3 bash -c 'exec 3<>"/dev/tcp/$1/$2"' _ "$listen" "$port" 2>/dev/null

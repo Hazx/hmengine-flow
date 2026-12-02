@@ -1,0 +1,56 @@
+#!/bin/bash
+set -euo pipefail
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+. "$script_dir/IDR-buildvar-sh"
+export PATH="/usr/local/go/bin:$PATH"
+export CGO_ENABLED=0 GOTOOLCHAIN=local
+export GOPROXY=https://proxy.golang.org,direct GOSUMDB=sum.golang.org
+[[ ${BUILD_JOBS:-2} =~ ^[1-9][0-9]*$ ]] || { echo "[ERROR] BUILD_JOBS 必须为正整数。" >&2; exit 1; }
+mkdir -p /root/hazx/src /out/licenses
+cd /root/hazx/src
+git init --quiet
+git remote add origin https://github.com/SagerNet/sing-box.git
+git -c http.lowSpeedLimit=1024 -c http.lowSpeedTime=120 fetch --depth 1 origin "refs/tags/v${sing_box_version}"
+git checkout --quiet --detach FETCH_HEAD
+[[ $(git rev-parse HEAD) == "$sing_box_commit" ]] || { echo "[ERROR] 上游提交与锁定值不一致。" >&2; exit 1; }
+git apply --check "$script_dir/patches/anytls-s3-fallback.patch"
+git apply "$script_dir/patches/anytls-s3-fallback.patch"
+mkdir -p internal/hmflowfallback
+cp "$script_dir/extra/hmflowfallback/"*.go internal/hmflowfallback/
+cp "$script_dir/extra/hmengine_s3.go" protocol/anytls/hmengine_s3.go
+gofmt -w option/anytls.go protocol/anytls/inbound.go protocol/anytls/hmengine_s3.go internal/hmflowfallback/
+## 仅获取启用功能涉及的包，避免下载未启用协议的大型可选模块。
+go list -mod=readonly -deps ./cmd/sing-box >/dev/null
+go mod verify
+## 不启用 QUIC、TUN 扩展或管理 API 的附加标签。
+go build -mod=readonly -p "${BUILD_JOBS:-2}" -trimpath -buildvcs=false \
+    -ldflags "-s -w -buildid= -checklinkname=0 -X github.com/sagernet/sing-box/constant.Version=${sing_box_version}" \
+    -o /out/sing-box ./cmd/sing-box
+/out/sing-box version
+cp LICENSE /out/licenses/sing-box.LICENSE
+cat > /out/licenses/SOURCE.txt <<EOF
+sing-box ${sing_box_version}
+Source: https://github.com/SagerNet/sing-box/tree/${sing_box_commit}
+License: GNU GPL v3 or later, with upstream additional naming terms; see sing-box.LICENSE.
+HMengine-Flow applies the anytls-s3-fallback patch and adds internal/hmflowfallback plus protocol/anytls/hmengine_s3.go.
+Corresponding patch, additional source and build scripts are supplied in this project's server-docker/build directory.
+Go ${go_version}: https://go.dev/dl/
+EOF
+cp /usr/local/go/LICENSE /out/licenses/Go.LICENSE
+go list -mod=readonly -deps -f '{{with .Module}}{{.Path}}|{{.Version}}|{{.Dir}}{{end}}' ./cmd/sing-box \
+    | sed '/^$/d' | sort -u > /out/licenses/modules.txt
+while IFS='|' read -r module_path module_version module_dir; do
+    [[ -n $module_version && -d $module_dir ]] || continue
+    license_dir="/out/licenses/modules/${module_path}@${module_version}"
+    for notice in "$module_dir"/LICENSE* "$module_dir"/LICENCE* "$module_dir"/COPYING* "$module_dir"/NOTICE*; do
+        [[ -f $notice ]] || continue
+        mkdir -p "$license_dir"
+        cp -- "$notice" "$license_dir/"
+    done
+done < /out/licenses/modules.txt
+# 清单不带编译机本地目录。
+cut -d '|' -f 1,2 /out/licenses/modules.txt > /out/licenses/modules.tmp
+mv /out/licenses/modules.tmp /out/licenses/modules.txt
+cat > /out/components.json <<EOF
+{"project":"HMengine-Flow","version":"1.0-r0","sing_box":"${sing_box_version}","sing_box_commit":"${sing_box_commit}","patches":["anytls-s3-fallback"],"go":"${go_version}","base":"ubuntu:resolute-20261123"}
+EOF

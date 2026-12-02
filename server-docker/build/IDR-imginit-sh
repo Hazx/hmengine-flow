@@ -1,0 +1,12 @@
+#!/bin/bash
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+bash "$script_dir/IDR-apt-sh"
+apt-get update
+apt-get install -y --no-install-recommends bash jq openssl ca-certificates tzdata
+apt-get clean
+rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
+rm -f /var/log/apt/*.log /var/log/dpkg.log /var/log/alternatives.log
+install -d -m 0755 /flow_server/bin /flow_server/etc /flow_server/certs /flow_server/licenses
+install -d -m 0700 /flow_server/run

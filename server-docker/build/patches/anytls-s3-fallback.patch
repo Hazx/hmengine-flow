@@ -1,0 +1,86 @@
+diff --git a/option/anytls.go b/option/anytls.go
+--- a/option/anytls.go
++++ b/option/anytls.go
+@@ -2,9 +2,15 @@
+ 
+ import "github.com/sagernet/sing/common/json/badoption"
+ 
++type AnyTLSS3FallbackOptions struct {
++	Enabled bool `json:"enabled,omitempty"`
++	HostID string `json:"host_id,omitempty"`
++}
++
+ type AnyTLSInboundOptions struct {
+ 	ListenOptions
+ 	InboundTLSOptionsContainer
++	S3Fallback *AnyTLSS3FallbackOptions `json:"s3_fallback,omitempty"`
+ 	Users         []AnyTLSUser               `json:"users,omitempty"`
+ 	PaddingScheme badoption.Listable[string] `json:"padding_scheme,omitempty"`
+ }
+diff --git a/protocol/anytls/inbound.go b/protocol/anytls/inbound.go
+--- a/protocol/anytls/inbound.go
++++ b/protocol/anytls/inbound.go
+@@ -4,6 +4,9 @@
+ 	"context"
+ 	"net"
+ 	"strings"
++	"time"
++
++	"github.com/sagernet/sing-box/internal/hmflowfallback"
+ 
+ 	"github.com/sagernet/sing-box/adapter"
+ 	"github.com/sagernet/sing-box/adapter/inbound"
+@@ -35,6 +38,7 @@
+ 	logger    logger.ContextLogger
+ 	listener  *listener.Listener
+ 	service   *anytls.Service
++	fallback  *hmflowfallback.Server
+ }
+ 
+ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.AnyTLSInboundOptions) (adapter.Inbound, error) {
+@@ -57,6 +61,18 @@
+ 		paddingScheme = []byte(strings.Join(options.PaddingScheme, "\n"))
+ 	}
+ 
++	var fallbackHandler N.TCPConnectionHandlerEx
++	if options.S3Fallback != nil && options.S3Fallback.Enabled {
++		if inbound.tlsConfig == nil {
++			return nil, E.New("S3 fallback requires TLS")
++		}
++		fallback, err := hmflowfallback.New(options.S3Fallback.HostID)
++		if err != nil {
++			return nil, err
++		}
++		inbound.fallback = fallback
++		fallbackHandler = &s3FallbackAdapter{server: fallback}
++	}
+ 	service, err := anytls.NewService(anytls.ServiceConfig{
+ 		Users: common.Map(options.Users, func(it option.AnyTLSUser) anytls.User {
+ 			return anytls.User(it)
+@@ -64,6 +80,7 @@
+ 		PaddingScheme: paddingScheme,
+ 		Handler:       (*inboundHandler)(inbound),
+ 		Logger:        logger,
++		FallbackHandler: fallbackHandler,
+ 	})
+ 	if err != nil {
+ 		return nil, err
+@@ -90,6 +107,10 @@
+ 		}
+ 		scope.Add(h.tlsConfig.Close)
+ 	}
++	if h.fallback != nil {
++		h.fallback.Start()
++		scope.Add(h.fallback.Close)
++	}
+ 	err := h.listener.Start()
+ 	if err != nil {
+ 		return err
+@@ -108,6 +129,7 @@
+ 		}
+ 		conn = tlsConn
+ 	}
++	conn = hmflowfallback.BoundFirstRead(conn, 10*time.Second)
+ 	err := h.service.NewConnection(adapter.WithContext(ctx, &metadata), conn, metadata.Source, onClose)
+ 	if err != nil {
+ 		N.CloseOnHandshakeFailure(conn, onClose, err)

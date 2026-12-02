@@ -1,0 +1,160 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+
+flow_root=/flow_server
+run_dir="$flow_root/run"
+core="$flow_root/bin/sing-box"
+die() { echo "[ERROR] $*" >&2; exit 1; }
+[[ $# -le 1 ]] || die "用法：server.sh [run|check|version]"
+mode=${1:-run}
+case "$mode" in
+    version) exec "$core" version ;;
+    run|check) ;;
+    *) die "用法：server.sh [run|check|version]" ;;
+esac
+[[ $(id -u) == 0 ]] || die "服务须以 root 权限运行。"
+
+## 认证方式互斥，显式设置为空的变量也视为选择了该来源。
+auth_sources=0
+[[ ${FLOW_PASSWORD+x} ]] && auth_sources=$((auth_sources + 1))
+[[ ${FLOW_PASSWORD_FILE+x} ]] && auth_sources=$((auth_sources + 1))
+[[ ${FLOW_USERS_FILE+x} ]] && auth_sources=$((auth_sources + 1))
+[[ $auth_sources == 1 ]] || die "FLOW_PASSWORD、FLOW_PASSWORD_FILE、FLOW_USERS_FILE 必须且只能设置一种。"
+
+export FLOW_LISTEN=${FLOW_LISTEN-0.0.0.0}
+export FLOW_PORT=${FLOW_PORT-8443}
+export FLOW_DNS_SERVER=${FLOW_DNS_SERVER-1.1.1.1}
+export FLOW_DNS_PORT=${FLOW_DNS_PORT-53}
+export FLOW_USER_NAME=${FLOW_USER_NAME-default}
+export FLOW_TLS_CERT=${FLOW_TLS_CERT-/flow_server/certs/fullchain.pem}
+export FLOW_TLS_KEY=${FLOW_TLS_KEY-/flow_server/certs/privkey.pem}
+export FLOW_TLS_MODE=${FLOW_TLS_MODE-self_signed}
+export FLOW_TLS_VALID_DAYS=${FLOW_TLS_VALID_DAYS-365}
+export FLOW_TLS_COUNTRY=${FLOW_TLS_COUNTRY-random}
+export FLOW_FALLBACK_ENABLED=${FLOW_FALLBACK_ENABLED-true}
+export FLOW_TLS_MIN_VERSION=${FLOW_TLS_MIN_VERSION-1.3}
+export FLOW_LOG_LEVEL=${FLOW_LOG_LEVEL-warn}
+export FLOW_CONNECT_TIMEOUT=${FLOW_CONNECT_TIMEOUT-10s}
+export TZ=${TZ-Asia/Shanghai}
+
+valid_port() { [[ $1 =~ ^[1-9][0-9]{0,4}$ ]] && ((10#$1 <= 65535)); }
+valid_ipv4() {
+    local address=$1 octet
+    local -a octets
+    [[ $address =~ ^[0-9]+(\.[0-9]+){3}$ ]] || return 1
+    IFS=. read -r -a octets <<< "$address"
+    [[ ${#octets[@]} == 4 && $address != *. ]] || return 1
+    for octet in "${octets[@]}"; do
+        [[ $octet =~ ^(0|[1-9][0-9]{0,2})$ ]] && ((10#$octet <= 255)) || return 1
+    done
+}
+valid_ipv6() {
+    local address=$1 part segment ipv4_tail count=0 compressed=false
+    local -a parts segments
+    if [[ $address == *.* ]]; then
+        ipv4_tail=${address##*:}
+        [[ $address == *:* ]] && valid_ipv4 "$ipv4_tail" || return 1
+        address="${address%:*}:0:0"
+    fi
+    [[ $address =~ ^[0-9A-Fa-f:]+$ ]] || return 1
+    if [[ $address == *::* ]]; then
+        [[ ${address#*::} != *::* ]] || return 1
+        compressed=true
+        parts=("${address%%::*}" "${address#*::}")
+    else
+        parts=("$address")
+    fi
+    for part in "${parts[@]}"; do
+        [[ -n $part ]] || continue
+        [[ $part != :* && $part != *: ]] || return 1
+        IFS=: read -r -a segments <<< "$part"
+        for segment in "${segments[@]}"; do
+            [[ $segment =~ ^[0-9A-Fa-f]{1,4}$ ]] || return 1
+            count=$((count + 1))
+        done
+    done
+    if $compressed; then ((count < 8)); else ((count == 8)); fi
+}
+valid_ip() { if [[ $1 == *:* ]]; then valid_ipv6 "$1"; else valid_ipv4 "$1"; fi; }
+valid_port "$FLOW_PORT" || die "FLOW_PORT 必须为 1~65535 的十进制端口。"
+valid_port "$FLOW_DNS_PORT" || die "FLOW_DNS_PORT 必须为 1~65535 的十进制端口。"
+valid_ip "$FLOW_LISTEN" || die "FLOW_LISTEN 必须为 IPv4 或 IPv6 地址。"
+# DNS 地址只接收 IP，防止解析 DNS 服务器自身时出现系统 UDP 引导依赖。
+valid_ip "$FLOW_DNS_SERVER" || die "FLOW_DNS_SERVER 必须为 IPv4 或 IPv6 地址。"
+[[ $FLOW_TLS_MIN_VERSION == 1.2 || $FLOW_TLS_MIN_VERSION == 1.3 ]] || die "最低 TLS 版本仅支持 1.2、1.3。"
+case "$FLOW_LOG_LEVEL" in info|warn|error) ;; *) die "FLOW_LOG_LEVEL 仅支持 info、warn、error。" ;; esac
+[[ $FLOW_CONNECT_TIMEOUT =~ ^[1-9][0-9]*(ms|s|m|h)$ ]] || die "连接超时应为正整数加 ms/s/m/h，如 10s。"
+[[ $TZ != /* && $TZ != *..* && -f /usr/share/zoneinfo/$TZ ]] || die "无效的 TZ 时区。"
+[[ $FLOW_FALLBACK_ENABLED == true || $FLOW_FALLBACK_ENABLED == false ]] || die "FLOW_FALLBACK_ENABLED 仅支持 true、false。"
+case "$FLOW_TLS_MODE" in
+    self_signed) export FLOW_TLS_IDENTITY_FILE="$(dirname -- "$FLOW_TLS_CERT")/identity.json" ;;
+    file) export FLOW_TLS_IDENTITY_FILE="$run_dir/identity.json" ;;
+    *) die "FLOW_TLS_MODE 仅支持 self_signed、file。" ;;
+esac
+. "$flow_root/bin/cert.sh"
+prepare_tls_identity
+export FLOW_FALLBACK_HOST_ID
+FLOW_FALLBACK_HOST_ID=$(jq -er '.host_id' "$FLOW_TLS_IDENTITY_FILE")
+
+install -d -m 0700 "$run_dir"
+work_dir=$(mktemp -d "$run_dir/.init.XXXXXXXX")
+trap 'rm -rf -- "$work_dir"' EXIT
+
+if [[ ${FLOW_USERS_FILE+x} ]]; then
+    [[ -r $FLOW_USERS_FILE && -s $FLOW_USERS_FILE ]] || die "用户文件不存在、为空或无法读取。"
+    # 限定结构并禁止重复名称/密码，避免认证对应关系含糊。
+    jq -es '
+      if length == 1 then .[0] else error("expected one document") end |
+      if (type == "array" and length > 0 and
+        all(.[]; type == "object" and
+          ((keys - ["name", "password"]) | length == 0) and
+          (.name | type == "string" and length > 0 and ((explode | index(0)) == null)) and
+          (.password | type == "string" and length > 0 and ((explode | index(0)) == null))) and
+        ((map(.name) | unique | length) == length) and
+        ((map(.password) | unique | length) == length)) then . else error("invalid users") end
+    ' "$FLOW_USERS_FILE" > "$work_dir/users.json" 2>/dev/null || die "用户文件应为单个非空数组，用户名称和密码须非空、不含 NUL 且各自唯一。"
+else
+    [[ -n $FLOW_USER_NAME ]] || die "用户标识不能为空。"
+    if [[ ${FLOW_PASSWORD_FILE+x} ]]; then
+        [[ -r $FLOW_PASSWORD_FILE && -s $FLOW_PASSWORD_FILE ]] || die "密码文件不存在、为空或无法读取。"
+        # 仅去掉文件末尾的一组 LF/CRLF，保留其他特殊字符。
+        jq -n --rawfile secret "$FLOW_PASSWORD_FILE" '
+          ($secret | rtrimstr("\n") | rtrimstr("\r")) as $password |
+          if ($password | length > 0 and ((explode | index(0)) == null))
+          then [{name: env.FLOW_USER_NAME, password: $password}]
+          else error("invalid password") end
+        ' > "$work_dir/users.json" 2>/dev/null || die "密码文件须为非空文本且不含 NUL 字节。"
+    else
+        [[ -n ${FLOW_PASSWORD:-} ]] || die "密码不能为空。"
+        export FLOW_PASSWORD
+        jq -n '[{name: env.FLOW_USER_NAME, password: env.FLOW_PASSWORD}]' > "$work_dir/users.json"
+    fi
+fi
+
+if [[ ${FLOW_PADDING_FILE+x} ]]; then
+    [[ -r $FLOW_PADDING_FILE && -s $FLOW_PADDING_FILE ]] || die "填充策略文件不存在、为空或无法读取。"
+    jq -es 'if length == 1 then .[0] else error("expected one document") end |
+      if (type == "array" and length > 1 and
+      all(.[]; type == "string" and length > 0 and (test("[\r\n]") | not)) and
+      (.[0] | test("^stop=[1-9][0-9]*$"))) then . else error("invalid padding") end
+    ' "$FLOW_PADDING_FILE" > "$work_dir/padding.json" 2>/dev/null || die "填充策略应为单个以 stop=N 开头的非空 JSON 字符串数组。"
+else
+    printf '[]\n' > "$work_dir/padding.json"
+fi
+
+jq -n --slurpfile users "$work_dir/users.json" --slurpfile padding "$work_dir/padding.json" \
+    -f "$flow_root/etc/server.jq" > "$work_dir/config.json"
+# 错误详情可能包含用户输入，仅输出检查结果；不把密码或完整配置写入日志。
+"$core" check -c "$work_dir/config.json" >/dev/null 2>&1 || die "内核配置检查失败，请核对参数、证书及填充策略。"
+chmod 0600 "$work_dir/config.json"
+mv -f -- "$work_dir/config.json" "$run_dir/config.json"
+unset FLOW_PASSWORD FLOW_PASSWORD_FILE
+rm -rf -- "$work_dir"
+trap - EXIT
+if [[ $mode == check ]]; then
+    echo "HMengine-Flow 服务端配置检查通过。"
+    exit 0
+fi
+echo "HMengine-Flow 服务端启动，监听 ${FLOW_LISTEN}:${FLOW_PORT}/TCP。"
+exec "$core" run -c "$run_dir/config.json"

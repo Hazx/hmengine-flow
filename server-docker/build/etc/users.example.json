@@ -1,0 +1,4 @@
+[
+  { "name": "desktop", "password": "REPLACE_WITH_A_UNIQUE_RANDOM_PASSWORD" },
+  { "name": "docker", "password": "REPLACE_WITH_ANOTHER_UNIQUE_RANDOM_PASSWORD" }
+]

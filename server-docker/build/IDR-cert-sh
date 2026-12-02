@@ -1,0 +1,105 @@
+#!/bin/bash
+## 由 server.sh 加载；生成或验证证书，并导出不含秘密的实例身份信息。
+prepare_tls_identity() (
+    set -euo pipefail
+    umask 077
+    local cert_dir cert_tmp name san subject serial host_id fingerprint country
+    local -a countries=(US GB DE CA JP SG)
+    case "$FLOW_TLS_MODE" in
+        self_signed|file) ;;
+        *) die "FLOW_TLS_MODE 仅支持 self_signed、file。" ;;
+    esac
+    install -d -m 0700 "$run_dir"
+    if [[ $FLOW_TLS_MODE == self_signed ]]; then
+        [[ $FLOW_TLS_VALID_DAYS =~ ^[1-9][0-9]{0,4}$ ]] && ((10#$FLOW_TLS_VALID_DAYS <= 36500)) \
+            || die "FLOW_TLS_VALID_DAYS 必须为 1~36500 的整数天数。"
+        country=${FLOW_TLS_COUNTRY^^}
+        [[ $country == RANDOM || $country =~ ^[A-Z]{2}$ ]] \
+            || die "FLOW_TLS_COUNTRY 应为两位字母国家代码（如 CN、US）或 random。"
+        cert_dir=$(dirname -- "$FLOW_TLS_CERT")
+        [[ $(dirname -- "$FLOW_TLS_KEY") == "$cert_dir" ]] || die "自签证书和私钥必须位于同一目录。"
+        [[ $FLOW_TLS_CERT != "$FLOW_TLS_KEY" ]] || die "证书与私钥不能使用同一路径。"
+        install -d -m 0700 "$cert_dir"
+        if [[ ! -e $FLOW_TLS_CERT && ! -e $FLOW_TLS_KEY ]]; then
+            cert_tmp=$(mktemp -d "$cert_dir/.generate.XXXXXXXX")
+            trap 'rm -rf -- "${cert_tmp:-}"' EXIT
+            name=${FLOW_TLS_SERVER_NAME:-s3-$(openssl rand -hex 8).internal}
+            if valid_ip "$name"; then
+                san="IP:$name"
+            else
+                [[ ${#name} -le 253 && $name != *. && $name != .* ]] || die "无效的证书服务端名称。"
+                IFS=. read -r -a labels <<< "$name"
+                for label in "${labels[@]}"; do
+                    [[ $label =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]] || die "无效的证书服务端名称。"
+                done
+                san="DNS:$name"
+            fi
+            if [[ $country == RANDOM ]]; then
+                country=${countries[$((16#$(openssl rand -hex 1) % ${#countries[@]}))]}
+            fi
+            subject="/C=$country/O=obj-$(openssl rand -hex 6)/OU=storage-$(openssl rand -hex 6)/CN=$name"
+            serial="0x01$(openssl rand -hex 16)"
+            openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+                -sha256 -days "$FLOW_TLS_VALID_DAYS" -set_serial "$serial" -subj "$subject" \
+                -addext "subjectAltName=$san" -addext 'basicConstraints=critical,CA:FALSE' \
+                -addext 'keyUsage=critical,digitalSignature' -addext 'extendedKeyUsage=serverAuth' \
+                -keyout "$cert_tmp/privkey.pem" -out "$cert_tmp/fullchain.pem" >/dev/null 2>&1 \
+                || die "自签证书生成失败，请检查证书目录是否可写。"
+            chmod 0600 "$cert_tmp/privkey.pem"
+            chmod 0644 "$cert_tmp/fullchain.pem"
+            mv -- "$cert_tmp/privkey.pem" "$FLOW_TLS_KEY"
+            mv -- "$cert_tmp/fullchain.pem" "$FLOW_TLS_CERT"
+            rm -rf -- "$cert_tmp"
+            trap - EXIT
+        fi
+    fi
+    [[ -r $FLOW_TLS_CERT && -s $FLOW_TLS_CERT ]] || die "证书文件不存在、为空或无法读取。"
+    [[ -r $FLOW_TLS_KEY && -s $FLOW_TLS_KEY ]] || die "私钥文件不存在、为空或无法读取。"
+    openssl x509 -in "$FLOW_TLS_CERT" -noout -checkend 0 >/dev/null 2>&1 || die "证书无效或已过期；更新证书后请同步客户端信任。"
+    cert_pub=$(openssl x509 -in "$FLOW_TLS_CERT" -pubkey -noout 2>/dev/null | openssl pkey -pubin -outform DER 2>/dev/null | sha256sum) || die "无法读取证书公钥。"
+    key_pub=$(openssl pkey -in "$FLOW_TLS_KEY" -passin pass: -pubout -outform DER 2>/dev/null | sha256sum) || die "私钥无效或需要密码解锁。"
+    [[ $cert_pub == "$key_pub" ]] || die "证书与私钥不匹配。"
+    name=${FLOW_TLS_SERVER_NAME:-}
+    if [[ -z $name ]]; then
+        name=$(openssl x509 -in "$FLOW_TLS_CERT" -noout -ext subjectAltName 2>/dev/null \
+            | sed -n 's/.*DNS:\([^, ]*\).*/\1/p' | head -n 1)
+        if [[ -z $name ]]; then
+            name=$(openssl x509 -in "$FLOW_TLS_CERT" -noout -ext subjectAltName 2>/dev/null \
+                | sed -n 's/.*IP Address:\([^, ]*\).*/\1/p' | head -n 1)
+        fi
+        if [[ -z $name ]]; then
+            name=$(openssl x509 -in "$FLOW_TLS_CERT" -noout -subject -nameopt RFC2253 | sed -n 's/.*CN=\([^,]*\).*/\1/p')
+        fi
+        [[ $name != \*.* ]] || name="s3.${name#*.}"
+    fi
+    [[ -n $name ]] || die "无法确定证书服务端名称，请设置 FLOW_TLS_SERVER_NAME。"
+    if valid_ip "$name"; then
+        check_result=$(openssl x509 -in "$FLOW_TLS_CERT" -noout -checkip "$name" 2>/dev/null) || die "指定的 IP 与证书不匹配。"
+    else
+        check_result=$(openssl x509 -in "$FLOW_TLS_CERT" -noout -checkhost "$name" 2>/dev/null) || die "指定的服务端名称与证书不匹配。"
+    fi
+    # 某些旧版 OpenSSL 的 -checkhost 不匹配时仍返回 0，需检查肯定结果。
+    [[ $check_result == *" does match certificate" ]] || die "指定的服务端名称或 IP 与证书不匹配。"
+    fingerprint=$(openssl x509 -in "$FLOW_TLS_CERT" -pubkey -noout \
+        | openssl pkey -pubin -outform DER | openssl dgst -sha256 -binary | openssl base64 -A)
+    if [[ -e $FLOW_TLS_IDENTITY_FILE ]]; then
+        host_id=$(jq -er '.host_id' "$FLOW_TLS_IDENTITY_FILE" 2>/dev/null) || die "实例身份文件损坏。"
+        [[ $host_id =~ ^[0-9a-f]{64}$ ]] || die "实例身份文件的 HostId 无效。"
+    else
+        host_id=$(openssl rand -hex 32)
+    fi
+    cert_tmp=$(mktemp -d "$run_dir/.identity.XXXXXXXX")
+    trap 'rm -rf -- "${cert_tmp:-}"' EXIT
+    jq -n --arg name "$name" --arg pin "$fingerprint" --arg host_id "$host_id" \
+        '{server_name:$name,certificate_public_key_sha256:$pin,host_id:$host_id}' > "$cert_tmp/identity.json"
+    # 在目标目录创建临时文件，保证最终 rename 不跨文件系统。
+    identity_tmp=$(mktemp "${FLOW_TLS_IDENTITY_FILE}.XXXXXXXX") || die "实例身份目录不可写。"
+    trap 'rm -rf -- "${cert_tmp:-}"; rm -f -- "${identity_tmp:-}"' EXIT
+    cat "$cert_tmp/identity.json" > "$identity_tmp"
+    chmod 0600 "$identity_tmp"
+    if [[ -f $FLOW_TLS_IDENTITY_FILE ]] && cmp -s "$identity_tmp" "$FLOW_TLS_IDENTITY_FILE"; then
+        rm -f -- "$identity_tmp"
+    else
+        mv -f -- "$identity_tmp" "$FLOW_TLS_IDENTITY_FILE"
+    fi
+)
