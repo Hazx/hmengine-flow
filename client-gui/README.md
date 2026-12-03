@@ -146,17 +146,25 @@ HMengine-Flow-1.0-r0-windows-amd64.zip.sha256
 
 ## 更换图标
 
-`assets/icon.svg` 为纯白占位图，同时提供生成的 `icon.png`、`icon.ico`、`icon.icns`。更换图标时同步替换这四个文件；程序窗口、托盘、Windows EXE 资源及 macOS 应用使用对应格式。自定义图标应直接提供这三种位图文件，构建不需要在线图像服务。
+`assets/icon.png` 为图标源文件，使用正方形 PNG，建议分辨率至少为 `1024×1024`。程序窗口和托盘使用 PNG，Windows EXE 资源使用多尺寸 `icon.ico`，macOS 应用使用 `icon.icns`。
+
+更换 PNG 后，`build.sh` 会在 Docker 内自动重新生成 ICO、ICNS，无需在打包节点安装图像处理工具。图标转换依赖 Pillow，由构建基础镜像通过 APT 安装；PSD 等设计源文件不进入发行 ZIP。
+
+如需单独更新源码目录中的 ICO、ICNS，可复用包含 Pillow 的构建基础镜像：
+
+```shell
+docker run --rm -v "$PWD:/workspace" -w /workspace '构建基础镜像名:标签' python3 build/icons.py assets
+```
 
 # 测试
 
 ```shell
 node --test tests/*.test.cjs
 python3 tests/test_build.py
-python3 tests/test_package.py
+python3 tests/test_package.py  # 图标测试需要 Pillow
 python3 tests/check_core.py --source /path/to/mihomo-source --go /path/to/go
 ```
 
-测试覆盖配置生成、规则优先级与更新回滚、多实例系统代理控制权、便携目录、构建镜像复用、ZIP 权限/符号链接，以及真实 TLS 握手中的证书和公钥验证。构建入口测试使用替身 Docker，不制作镜像；核心测试在临时副本中应用补丁，传入源码应对应 `versions.json` 的锁定版本。
+测试覆盖配置生成、规则优先级与更新回滚、多实例系统代理控制权、便携目录、构建镜像复用、PNG 图标转换、ZIP 权限/符号链接，以及真实 TLS 握手中的证书和公钥验证。构建入口测试使用替身 Docker，不制作镜像；核心测试在临时副本中应用补丁，传入源码应对应 `versions.json` 的锁定版本。
 
 发布验收应在各目标系统检查窗口/托盘、登录自启、系统代理应用与恢复、混合端口、线路切换、上游 HTTP CONNECT、证书拒绝和 UDP over TCP；macOS 还应检查签名与首次打开流程。

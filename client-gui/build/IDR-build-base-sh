@@ -4,7 +4,7 @@ export DEBIAN_FRONTEND=noninteractive
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 bash "$script_dir/IDR-apt-sh"
 apt-get update
-apt-get install -y --no-install-recommends ca-certificates curl git xz-utils python3 zip unzip cargo rustc pkg-config libssl-dev build-essential
+apt-get install -y --no-install-recommends ca-certificates curl git xz-utils python3 python3-pil zip unzip cargo rustc pkg-config libssl-dev build-essential
 apt-get clean
 rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
 readarray -t versions < <(python3 - "$script_dir/versions.json" <<'PY'

@@ -103,9 +103,8 @@ def package(target, arch):
         pending.replace(electron_zip)
     extract(electron_zip, directory)
     assets = ROOT / 'assets'
-    if not all((assets / f'icon.{suffix}').exists() for suffix in ('png','ico','icns')):
-        from icons import generate
-        generate(assets)
+    from icons import generate
+    generate(assets)
     if target == 'macos':
         app = directory / 'HMengine-Flow.app'
         (directory / 'Electron.app').rename(app)
@@ -132,7 +131,9 @@ def package(target, arch):
     application.mkdir()
     shutil.copy2(ROOT / 'package.json', application / 'package.json')
     shutil.copytree(ROOT / 'src', application / 'src')
-    shutil.copytree(assets, application / 'assets')
+    (application / 'assets').mkdir()
+    for suffix in ('png', 'ico', 'icns'):
+        shutil.copy2(assets / f'icon.{suffix}', application / 'assets' / f'icon.{suffix}')
     shutil.copytree('/build/core', resources / 'core')
     shutil.copytree('/build/licenses', directory / 'licenses')
     shutil.copy2(ROOT / 'LICENSE', directory / 'licenses/HMengine-Flow.LICENSE')

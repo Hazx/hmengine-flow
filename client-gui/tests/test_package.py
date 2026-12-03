@@ -1,4 +1,4 @@
-"""验证 ZIP 权限、符号链接、路径边界和 PE 图标资源。"""
+"""验证 PNG 图标转换、ZIP 权限、符号链接、路径边界和 PE 图标资源。"""
 import importlib.util
 import pathlib
 import stat
@@ -52,10 +52,41 @@ class Packaging(unittest.TestCase):
             self.assertTrue((root/'unpacked/Flow/Current').is_symlink())
             self.assertEqual((root/'unpacked/Flow/Current/file').read_text(),'data')
 
-    def test_white_png_is_valid(self):
-        png=icons.png(32)
-        self.assertEqual(png[:8],b'\x89PNG\r\n\x1a\n')
-        self.assertEqual(struct.unpack('>II',png[16:24]),(32,32))
+    def test_png_generates_multisize_icons_without_changing_source(self):
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            source = root / 'icon.png'
+            Image.new('RGBA', (1024, 1024), (20, 40, 80, 128)).save(source)
+            original = source.read_bytes()
+            icons.generate(root)
+            self.assertEqual(source.read_bytes(), original)
+            with Image.open(root / 'icon.ico') as ico:
+                self.assertEqual(ico.ico.sizes(), {(n, n) for n in (16, 24, 32, 48, 64, 128, 256)})
+                for size in ico.ico.sizes():
+                    frame = ico.ico.getimage(size).convert('RGBA')
+                    self.assertEqual(frame.size, size)
+                    self.assertEqual(frame.getpixel((0, 0))[3], 128)
+                    self.assertLess(frame.getpixel((0, 0))[0], 30)
+            with Image.open(root / 'icon.icns') as icns:
+                for size in icns.info['sizes']:
+                    icns.size = size
+                    icns.load()
+                    self.assertEqual(icns.convert('RGBA').getpixel((0, 0))[3], 128)
+                self.assertIn((1024, 1024), {(w * scale, h * scale) for w, h, scale in icns.info['sizes']})
+
+    def test_icon_source_must_be_square_png(self):
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            Image.new('RGB', (1024, 512)).save(root / 'icon.png')
+            with self.assertRaises(ValueError):
+                icons.generate(root)
+            Image.new('RGB', (1024, 1024)).save(root / 'icon.png', format='JPEG')
+            with self.assertRaises(ValueError):
+                icons.generate(root)
 
     def test_existing_electron_pe_icon(self):
         if len(sys.argv) < 2 or not pathlib.Path(sys.argv[1]).is_file():
