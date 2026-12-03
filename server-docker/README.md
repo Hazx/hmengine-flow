@@ -35,6 +35,7 @@
 - 可选的多用户文件：`/flow_server/etc/users.json`
 - 可选的自定义填充策略：`/flow_server/etc/padding.json`
 - 自动生成的运行配置：`/flow_server/run/config.json`，目录权限 `0700`、文件权限 `0600`，每次启动重新生成，无需持久化
+- 核心进程记录：`/flow_server/run/server.pid`，文件权限 `0600`，启动时写入，供健康检查使用，无需持久化
 - 内核及运行脚本：`/flow_server/bin/`
 - 组件版本：`/flow_server/components.json`
 - 运行日志：标准输出与标准错误，使用 `docker logs` 查看
@@ -129,9 +130,11 @@ UDP 目标转发 | 默认开启，通过 AnyTLS TCP 隧道承载 UoT；`FLOW_UDP
 TLS ALPN | `http/1.1`；本版回落不宣称支持 HTTP/2
 认证失败回落 | 同端口 HTTPS，S3 风格 403 XML
 日志输出 | stdout / stderr，不在镜像内累计日志文件
-健康检查 | 每 30 秒探测本地 TCP 监听状态
+健康检查 | 每 30 秒只读核对核心进程及其 TCP 监听 socket，不建立探测连接
 
 如需访问服务端内网目标，须另行规划相应地址放行规则，本版不提供任意配置覆盖入口。
+
+健康检查核对进程身份、配置路径和所持有 socket 的监听地址、端口与状态，不会产生空 TLS 握手。该检查用于确认本地监听状态；客户端认证、TLS 证书及远端转发可用性需通过实际连接检查。
 
 UDP over TCP 不增加服务端 UDP 监听端口，客户端仍连接 `8443/TCP`。服务端解封装后需要允许 UDP 出站及返回流量，其域名通过既有 TCP DNS 解析。每个 UDP 数据包的目标单独检查，拒绝私有、共享、链路本地、组播及指定保留地址；域名固定到已检查的 IP，防止同一 UoT 会话改变目标绕过限制。客户端和服务端的 UDP 开关均须开启。
 
@@ -278,9 +281,12 @@ Linux / WSL 中安装 Python 3、Bash、jq、OpenSSL 后，可执行：
 
 ```shell
 python3 tests/test_server.py
+python3 tests/test_healthcheck.py
 ```
 
 测试覆盖密码特殊字符、密码文件边界、认证冲突、多用户、证书匹配、随机证书生成与复用、IPv4/IPv6、TCP 配置、UDP 开关、本地健康检查及构建编排。测试使用内核和 Docker 替身，检查配置生成及脚本逻辑。
+
+健康检查专项测试覆盖 proc 快照中的监听地址、端口、状态、socket 归属、进程身份及配置路径，并使用真实 TLS 监听复现空连接引起的 EOF，检查被动健康检查不建立连接。原生 `/proc` 集成用例需要内核提供 TCP socket 表；缺少此能力时明确跳过该用例。
 
 如已有通过本项目构建流程制作的带补丁 sing-box，可额外执行真实内核配置检查，节点须能选择默认的 bbr；原版内核不认识新增的 `s3_fallback` 和 `tcp_congestion_control` 配置：
 

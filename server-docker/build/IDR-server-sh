@@ -169,4 +169,7 @@ if [[ $mode == check ]]; then
     exit 0
 fi
 echo "HMengine-Flow 服务端启动，监听 ${FLOW_LISTEN}:${FLOW_PORT}/TCP。"
+# exec 保留当前 PID；健康检查核对该进程持有的监听 socket。
+printf '%s\n' "$$" > "$run_dir/server.pid"
+chmod 0600 "$run_dir/server.pid"
 exec "$core" run -c "$run_dir/config.json"

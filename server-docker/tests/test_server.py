@@ -60,7 +60,7 @@ case "$1" in
         exit 1
       fi
       jq -e '.inbounds[0].type == "anytls" and .inbounds[0].tls.enabled == true' "$3" >/dev/null ;;
-    run) [[ ! ${FLOW_PASSWORD+x} && ! ${FLOW_PASSWORD_FILE+x} ]] ;;
+    run) [[ ! ${FLOW_PASSWORD+x} && ! ${FLOW_PASSWORD_FILE+x} ]]; [[ $(<"$(dirname "$0")/../run/server.pid") == "$$" ]] ;;
     version) echo 'test-only core' ;;
     *) exit 1 ;;
 esac
@@ -267,7 +267,7 @@ esac
             self.assertIn("/var/lib/apt/lists/*", text)
             self.assertIn("/var/cache/apt/archives/*", text)
 
-    def test_healthcheck_tracks_listener(self):
+    def test_healthcheck_rejects_untracked_listener(self):
         self.run_dir.mkdir(exist_ok=True)
         script = self.root / "healthcheck.sh"
         script.write_text((SERVER / "build/IDR-healthcheck-sh").read_text().replace(
@@ -280,7 +280,7 @@ esac
             (self.run_dir / "config.json").write_text(json.dumps({
                 "inbounds": [{"listen": "0.0.0.0", "listen_port": port}]}))
             result = subprocess.run(["bash", str(script)], capture_output=True)
-            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotEqual(result.returncode, 0)
         finally:
             listener.close()
         result = subprocess.run(["bash", str(script)], capture_output=True)
