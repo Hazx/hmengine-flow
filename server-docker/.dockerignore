@@ -10,3 +10,5 @@
 !build/src/*.go
 !build/src/hmflowfallback/
 !build/src/hmflowfallback/*.go
+!build/src/hmflowtcp/
+!build/src/hmflowtcp/*.go

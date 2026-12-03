@@ -54,7 +54,12 @@ class ServerTests(unittest.TestCase):
             cls.fake_core.write_text('''#!/bin/bash
 set -eu
 case "$1" in
-    check) jq -e '.inbounds[0].type == "anytls" and .inbounds[0].tls.enabled == true' "$3" >/dev/null ;;
+    check)
+      if [[ -n ${MOCK_CONGESTION_ERROR:-} ]]; then
+        echo "HMFLOW_TCP_CONGESTION:$MOCK_CONGESTION_ERROR: sensitive-test-text" >&2
+        exit 1
+      fi
+      jq -e '.inbounds[0].type == "anytls" and .inbounds[0].tls.enabled == true' "$3" >/dev/null ;;
     run) [[ ! ${FLOW_PASSWORD+x} && ! ${FLOW_PASSWORD_FILE+x} ]] ;;
     version) echo 'test-only core' ;;
     *) exit 1 ;;
@@ -93,13 +98,34 @@ esac
         self.assertEqual(cfg["inbounds"][0]["users"][0]["password"], password)
         self.assertEqual(cfg["dns"]["servers"][0]["type"], "tcp")
         rules = cfg["route"]["rules"]
-        self.assertEqual(rules[0], {"network": "udp", "action": "reject"})
-        self.assertEqual(rules[1]["action"], "resolve")
-        self.assertTrue(rules[2]["ip_is_private"])
+        self.assertEqual(rules[0]["action"], "resolve")
+        self.assertTrue(rules[1]["ip_is_private"])
         self.assertNotIn("padding_scheme", cfg["inbounds"][0])
         self.assertTrue(cfg["inbounds"][0]["s3_fallback"]["enabled"])
+        self.assertEqual(cfg["inbounds"][0]["tcp_congestion_control"], "bbr")
+        self.assertEqual(cfg["outbounds"][0]["tcp_congestion_control"], "bbr")
         self.assertEqual(cfg["inbounds"][0]["tls"]["alpn"], ["http/1.1"])
         self.assertEqual((self.run_dir / "config.json").stat().st_mode & 0o777, 0o600)
+
+    def test_udp_switch(self):
+        cfg = self.start(self.env(FLOW_PASSWORD="test", FLOW_UDP_ENABLED="false"))
+        self.assertEqual(cfg["route"]["rules"][0], {"network": "udp", "action": "reject"})
+        self.start(self.env(FLOW_PASSWORD="test", FLOW_UDP_ENABLED="invalid"), ok=False)
+
+    def test_system_congestion_mode(self):
+        cfg = self.start(self.env(FLOW_PASSWORD="test", FLOW_TCP_CONGESTION="system"))
+        self.assertNotIn("tcp_congestion_control", cfg["inbounds"][0])
+        self.assertNotIn("tcp_congestion_control", cfg["outbounds"][0])
+        for invalid in ("bbr3", "", "cubic"):
+            self.start(self.env(FLOW_PASSWORD="test", FLOW_TCP_CONGESTION=invalid), ok=False)
+
+    @unittest.skipIf(ARGS.core, "错误标记检查使用内核替身")
+    def test_congestion_failure_is_sanitized(self):
+        for failure in ("permission", "unavailable", "unsupported", "mismatch"):
+            result = self.start(self.env(FLOW_PASSWORD="test", MOCK_CONGESTION_ERROR=failure), ok=False)
+            self.assertIn("bbr", result.stderr)
+            self.assertIn("FLOW_TCP_CONGESTION=system", result.stderr)
+            self.assertNotIn("sensitive-test-text", result.stderr)
 
     def test_self_signed_identity_is_reused(self):
         directory = self.root / "generated-certs"

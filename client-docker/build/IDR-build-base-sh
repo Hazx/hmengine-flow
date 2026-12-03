@@ -1,0 +1,23 @@
+#!/bin/bash
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+bash "$script_dir/IDR-apt-sh"
+apt-get update
+apt-get install -y --no-install-recommends ca-certificates curl git xz-utils
+apt-get clean
+rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
+
+. "$script_dir/IDR-buildvar-sh"
+case "$(dpkg --print-architecture)" in
+    amd64) go_arch=amd64; go_sha=$go_sha256_amd64 ;;
+    arm64) go_arch=arm64; go_sha=$go_sha256_arm64 ;;
+    *) echo "[ERROR] 不支持的 Go 架构。" >&2; exit 1 ;;
+esac
+tmp_go=$(mktemp -d /tmp/flow-go.XXXXXXXX)
+trap 'rm -rf -- "$tmp_go"' EXIT
+curl --fail --location --retry 3 --connect-timeout 15 --max-time 600 \
+    "https://go.dev/dl/go${go_version}.linux-${go_arch}.tar.gz" -o "$tmp_go/go.tar.gz"
+printf '%s  %s\n' "$go_sha" "$tmp_go/go.tar.gz" | sha256sum --check --status
+tar -xzf "$tmp_go/go.tar.gz" --no-same-owner -C /usr/local
+/usr/local/go/bin/go version

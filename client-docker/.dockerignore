@@ -1,0 +1,13 @@
+**
+!build/
+!build/Dockerfile
+!build/IDR-*-sh
+!build/etc/
+!build/etc/client.jq
+!build/tools/
+!build/tools/*.go
+!build/patches/
+!build/patches/*.patch
+!build/src/
+!build/src/hmflowtcp/
+!build/src/hmflowtcp/*.go

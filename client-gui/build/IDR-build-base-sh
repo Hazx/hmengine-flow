@@ -1,0 +1,36 @@
+#!/bin/bash
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+bash "$script_dir/IDR-apt-sh"
+apt-get update
+apt-get install -y --no-install-recommends ca-certificates curl git xz-utils python3 zip unzip cargo rustc pkg-config libssl-dev build-essential
+apt-get clean
+rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
+readarray -t versions < <(python3 - "$script_dir/versions.json" <<'PY'
+import json,sys
+d=json.load(open(sys.argv[1])); print(d['go']); print(d['node']); print(d['appleCodesign'])
+PY
+)
+case "$(dpkg --print-architecture)" in amd64) host_arch=amd64; node_arch=x64;; arm64) host_arch=arm64; node_arch=arm64;; *) exit 1;; esac
+temp=$(mktemp -d /tmp/flow-tools.XXXXXXXX)
+trap 'rm -rf -- "$temp"' EXIT
+fetch() { curl -fsSL --retry 3 --connect-timeout 15 --max-time 900 "$1" -o "$2"; }
+fetch "https://go.dev/dl/go${versions[0]}.linux-${host_arch}.tar.gz" "$temp/go.tar.gz"
+go_sha=$(python3 - "$script_dir/versions.json" "$host_arch" <<'PY'
+import json,sys
+print(json.load(open(sys.argv[1]))['goSha256'][sys.argv[2]])
+PY
+)
+printf '%s  %s\n' "$go_sha" "$temp/go.tar.gz" | sha256sum -c --status
+tar -xzf "$temp/go.tar.gz" --no-same-owner -C /usr/local
+node_file="node-v${versions[1]}-linux-${node_arch}.tar.xz"
+fetch "https://nodejs.org/dist/v${versions[1]}/SHASUMS256.txt" "$temp/SHASUMS256.txt"
+fetch "https://nodejs.org/dist/v${versions[1]}/${node_file}" "$temp/$node_file"
+(cd "$temp"; awk -v f="$node_file" '$2==f' SHASUMS256.txt > node.sha256; [[ -s node.sha256 ]]; sha256sum -c --status node.sha256)
+tar -xJf "$temp/$node_file" --no-same-owner --strip-components=1 -C /usr/local
+## macOS 签名工具在 Linux 内运行，不安装 Apple SDK。
+CARGO_HOME="$temp/cargo" cargo install --locked --no-default-features --version "${versions[2]}" --root /usr/local apple-codesign
+/usr/local/go/bin/go version
+node --version
+rcodesign --version

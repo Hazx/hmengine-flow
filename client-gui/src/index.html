@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>HMengine-Flow</title><link rel="stylesheet" href="style.css"></head>
+<body><aside><div class="brand"><div class="brand-name">HMengine<span>Flow</span></div></div>
+<nav><button data-tab="lines" class="active">线路</button><button data-tab="rules">分流规则</button><button data-tab="settings">设置</button><button data-tab="logs">日志</button></nav>
+<div class="sidebar-bottom"><span id="running-dot" class="dot"></span><span id="running">核心已停止</span><small id="version"></small></div></aside>
+<main><header><div><h1 id="title">线路</h1></div><div class="controls"><select id="mode" aria-label="系统代理"><option value="off">系统代理：关闭</option><option value="rule">系统代理：规则模式</option><option value="global">系统代理：全局模式</option></select><button id="connect" class="primary">启动</button></div></header>
+<div id="message" role="status" hidden></div>
+<section id="tab-lines"><div class="section-heading"><div><h2>我的线路</h2><p>选择线路后，新的代理连接使用该线路。</p></div><div><button id="test-all">测试延迟</button><button id="add-line" class="primary">添加线路</button></div></div><div id="line-list" class="line-list"></div><div id="empty" class="empty">还没有线路。添加服务端地址、密码和证书，即可开始连接。</div>
+<form id="line-editor" class="card" hidden><h2 id="editor-title">添加线路</h2><div class="grid">
+<label>线路名称<input name="name" required maxlength="80" placeholder="例如：美国线路 01"></label>
+<label>服务端地址<input name="host" required placeholder="IP 或域名"></label>
+<label>服务端口<input name="port" type="number" min="1" max="65535" value="8443" required></label>
+<label>AnyTLS 密码<input name="password" type="password" autocomplete="off" required></label>
+<label>TLS 服务端名称<input name="sni" placeholder="与证书匹配的名称"></label>
+<label>证书信任方式<select name="trust"><option value="certificate">导入服务器证书</option><option value="system">系统受信任证书</option><option value="pin">固定公钥 SHA-256（SPKI）</option></select></label>
+</div><div id="certificate-fields"><button id="import-cert" type="button">导入 PEM 证书</button><span id="cert-summary" class="muted">未导入证书</span></div>
+<label id="pin-fields" hidden>公钥指纹<input name="pin" placeholder="Base64 编码的 SHA-256 SPKI"><small>此模式只验证公钥，不校验证书链、名称及有效期。</small></label>
+<label class="toggle"><input name="upstreamEnabled" type="checkbox">通过上游 HTTP 正向代理连接</label>
+<div id="upstream-fields" class="grid" hidden><label>HTTP 代理地址<input name="upstreamHost" placeholder="IP 或域名"></label><label>HTTP 代理端口<input name="upstreamPort" type="number" min="1" max="65535" value="8080"></label><label>代理用户名（可选）<input name="upstreamUsername" autocomplete="off"></label><label>代理密码（可选）<input name="upstreamPassword" type="password" autocomplete="off"></label></div>
+<div class="form-actions"><button type="button" id="cancel-line">取消</button><button type="submit" class="primary">保存线路</button></div></form>
+</section>
+<section id="tab-rules" hidden><div class="section-heading"><div><h2>自动分流</h2><p>命中绕过规则时直连，其他目标使用当前线路。</p></div><button id="update-rules">立即更新规则</button></div>
+<form id="rules-form" class="card"><div class="switch-list">
+<label class="toggle"><input name="bypassLAN" type="checkbox">绕过本机和局域网</label>
+<label class="toggle"><input name="bypassDomains" type="checkbox">启用自定义域名绕过</label>
+<label class="toggle"><input name="bypassIPs" type="checkbox">启用自定义 IP 范围绕过</label>
+<label class="toggle"><input name="cnDomain" type="checkbox">绕过中国大陆域名</label>
+<label class="toggle"><input name="cnIP" type="checkbox">绕过中国大陆 IP</label></div>
+<div class="grid"><label>自定义域名<textarea name="domains" rows="7" placeholder="example.com&#10;=only.example.net"></textarea><small>每行一条；普通域名包含子域名，前缀 = 表示精确匹配。</small></label><label>自定义 IP 范围<textarea name="ips" rows="7" placeholder="192.0.2.0/24&#10;2001:db8::/32"></textarea><small>每行一个 IP 或 CIDR，支持 IPv4 和 IPv6。</small></label></div>
+<div class="grid"><label class="toggle"><input name="autoUpdate" type="checkbox">自动更新规则</label><label>更新间隔（小时）<input name="updateHours" type="number" min="1" max="720"></label></div>
+<p id="rule-status" class="muted"></p><p class="muted">全局模式保留局域网和自定义绕过，不使用中国大陆域名、IP 直连集合。</p><div class="form-actions"><button class="primary" type="submit">保存规则</button></div></form></section>
+<section id="tab-settings" hidden><form id="settings-form" class="card"><h2>本机设置</h2><div class="grid"><label>HTTP / SOCKS5 共用端口<input name="port" type="number" min="1" max="65535" required></label><label>TCP DNS 地址<input name="dns" required placeholder="223.5.5.5"></label><label>日志级别<select name="logLevel"><option value="info">info</option><option value="warn" selected>warn</option><option value="error">error</option></select></label></div>
+<div class="switch-list"><label class="toggle"><input name="allowLAN" type="checkbox">允许局域网其他设备连入</label><label class="toggle"><input name="autostart" type="checkbox">开机启动（登录后驻留托盘）</label><label class="toggle"><input name="connectOnLaunch" type="checkbox">程序启动后自动连接所选线路</label></div>
+<h3>局域网代理认证</h3><p class="muted">本机回环访问免认证；局域网设备使用以下用户名与密码。</p><div class="grid"><label>用户名（留空关闭）<input name="localUsername" autocomplete="off"></label><label>密码<input name="localPassword" type="password" autocomplete="off"></label></div>
+<p class="muted">每个程序目录独立保存配置。多开时请为各实例设置不同端口。</p><p id="directory" class="path"></p><div class="form-actions"><button class="primary" type="submit">保存设置</button></div></form></section>
+<section id="tab-logs" hidden><div class="section-heading"><div><h2>运行日志</h2><p>显示最近 500 条日志，文件保存在当前目录的 data/logs。</p></div></div><pre id="log-output" class="card"></pre></section>
+<footer>关闭窗口后继续驻留托盘；在托盘菜单选择“退出”结束程序。</footer></main><script src="renderer.cjs"></script></body></html>

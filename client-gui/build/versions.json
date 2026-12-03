@@ -1,0 +1,17 @@
+{
+  "project": "1.0-r0",
+  "electron": "45.6.0",
+  "node": "24.23.0",
+  "go": "1.27.4",
+  "goSha256": {
+    "amd64": "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840",
+    "arm64": "3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92"
+  },
+  "mihomo": "1.19.34",
+  "mihomoCommit": "0455d0d28c4526937380505153e65a843d8612e8",
+  "appleCodesign": "0.29.0",
+  "rules": {
+    "cn-domain": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/cn.list",
+    "cn-ip": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geoip/cn.list"
+  }
+}

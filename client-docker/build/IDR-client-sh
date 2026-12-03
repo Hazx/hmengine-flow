@@ -1,0 +1,204 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+
+valid_port() { [[ $1 =~ ^[1-9][0-9]{0,4}$ ]] && ((10#$1 <= 65535)); }
+valid_ipv4() {
+    local address=$1 octet
+    local -a octets
+    [[ $address =~ ^[0-9]+(\.[0-9]+){3}$ ]] || return 1
+    IFS=. read -r -a octets <<< "$address"
+    [[ ${#octets[@]} == 4 && $address != *. ]] || return 1
+    for octet in "${octets[@]}"; do
+        [[ $octet =~ ^(0|[1-9][0-9]{0,2})$ ]] && ((10#$octet <= 255)) || return 1
+    done
+}
+valid_ipv6() {
+    local address=$1 part segment ipv4_tail count=0 compressed=false
+    local -a parts segments
+    if [[ $address == *.* ]]; then
+        ipv4_tail=${address##*:}
+        [[ $address == *:* ]] && valid_ipv4 "$ipv4_tail" || return 1
+        address="${address%:*}:0:0"
+    fi
+    [[ $address =~ ^[0-9A-Fa-f:]+$ ]] || return 1
+    if [[ $address == *::* ]]; then
+        [[ ${address#*::} != *::* ]] || return 1
+        compressed=true
+        parts=("${address%%::*}" "${address#*::}")
+    else
+        parts=("$address")
+    fi
+    for part in "${parts[@]}"; do
+        [[ -n $part ]] || continue
+        [[ $part != :* && $part != *: ]] || return 1
+        IFS=: read -r -a segments <<< "$part"
+        for segment in "${segments[@]}"; do
+            [[ $segment =~ ^[0-9A-Fa-f]{1,4}$ ]] || return 1
+            count=$((count + 1))
+        done
+    done
+    if $compressed; then ((count < 8)); else ((count == 8)); fi
+}
+valid_ip() { if [[ $1 == *:* ]]; then valid_ipv6 "$1"; else valid_ipv4 "$1"; fi; }
+valid_host() {
+    local address=$1 label
+    local -a labels
+    if valid_ip "$address"; then return 0; fi
+    [[ ${#address} -le 253 && $address != *. && $address != .* && $address != *:* ]] || return 1
+    # 看起来是 IPv4 的错误值不能作为域名继续使用。
+    [[ ! $address =~ ^[0-9.]+$ ]] || return 1
+    IFS=. read -r -a labels <<< "$address"
+    for label in "${labels[@]}"; do
+        [[ $label =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]] || return 1
+    done
+    [[ ${#labels[@]} -gt 0 ]]
+}
+
+flow_root=/flow_client
+run_dir="$flow_root/run"
+core="$flow_root/bin/sing-box"
+die() { echo "[ERROR] $*" >&2; exit 1; }
+[[ $# -le 2 ]] || die "用法：client.sh [run|check|version|probe [URL]]"
+mode=${1:-run}
+case "$mode" in
+    version) [[ $# -le 1 ]] || die "version 不接受额外参数。"; exec "$core" version ;;
+    probe)
+        [[ -r $run_dir/config.json ]] || die "请先启动客户端或执行 check 生成配置。"
+        exec "$flow_root/bin/flow-check" probe "$run_dir/config.json" "${2:-https://example.com/}"
+        ;;
+    run|check) [[ $# -le 1 ]] || die "run/check 不接受额外参数。" ;;
+    *) die "用法：client.sh [run|check|version|probe [URL]]" ;;
+esac
+[[ $(id -u) == 0 ]] || die "客户端须以 root 权限运行。"
+
+export FLOW_SERVER=${FLOW_SERVER-}
+export FLOW_SERVER_PORT=${FLOW_SERVER_PORT-8443}
+export FLOW_LISTEN=${FLOW_LISTEN-0.0.0.0}
+export FLOW_HTTP_PORT=${FLOW_HTTP_PORT-2079}
+export FLOW_SOCKS_PORT=${FLOW_SOCKS_PORT-2080}
+export FLOW_UDP_ENABLED=${FLOW_UDP_ENABLED-true}
+export FLOW_TLS_SERVER_NAME=${FLOW_TLS_SERVER_NAME-$FLOW_SERVER}
+export FLOW_TLS_TRUST=${FLOW_TLS_TRUST-certificate}
+export FLOW_TLS_CERT_FILE=${FLOW_TLS_CERT_FILE-}
+export FLOW_TLS_PUBLIC_KEY_SHA256=${FLOW_TLS_PUBLIC_KEY_SHA256-}
+export FLOW_TLS_MIN_VERSION=${FLOW_TLS_MIN_VERSION-1.3}
+export FLOW_LOCAL_USERNAME=${FLOW_LOCAL_USERNAME-}
+export FLOW_UPSTREAM_HTTP_SERVER=${FLOW_UPSTREAM_HTTP_SERVER-}
+export FLOW_UPSTREAM_HTTP_PORT=${FLOW_UPSTREAM_HTTP_PORT-}
+export FLOW_UPSTREAM_HTTP_USERNAME=${FLOW_UPSTREAM_HTTP_USERNAME-}
+export FLOW_DNS_SERVER=${FLOW_DNS_SERVER-223.5.5.5}
+export FLOW_DNS_PORT=${FLOW_DNS_PORT-53}
+export FLOW_CONNECT_TIMEOUT=${FLOW_CONNECT_TIMEOUT-10s}
+export FLOW_TCP_CONGESTION=${FLOW_TCP_CONGESTION-bbr}
+export FLOW_LOG_LEVEL=${FLOW_LOG_LEVEL-warn}
+export TZ=${TZ-Asia/Shanghai}
+
+valid_host "$FLOW_SERVER" || die "FLOW_SERVER 必须为有效 IP 或域名，不含协议和端口。"
+valid_host "$FLOW_TLS_SERVER_NAME" || die "FLOW_TLS_SERVER_NAME 必须为有效 IP 或证书 DNS 名称。"
+valid_ip "$FLOW_LISTEN" || die "FLOW_LISTEN 必须为 IPv4 或 IPv6 地址。"
+valid_ip "$FLOW_DNS_SERVER" || die "FLOW_DNS_SERVER 必须填写 IP，避免 UDP DNS 引导依赖。"
+for item in FLOW_SERVER_PORT FLOW_HTTP_PORT FLOW_SOCKS_PORT FLOW_DNS_PORT; do
+    valid_port "${!item}" || die "$item 必须为 1~65535 的十进制端口。"
+done
+[[ $FLOW_HTTP_PORT != "$FLOW_SOCKS_PORT" ]] || die "HTTP 与 SOCKS5 监听端口不能相同。"
+[[ $FLOW_UDP_ENABLED == true || $FLOW_UDP_ENABLED == false ]] || die "FLOW_UDP_ENABLED 仅支持 true、false。"
+[[ $FLOW_TLS_MIN_VERSION == 1.2 || $FLOW_TLS_MIN_VERSION == 1.3 ]] || die "最低 TLS 版本仅支持 1.2、1.3。"
+case "$FLOW_LOG_LEVEL" in info|warn|error) ;; *) die "FLOW_LOG_LEVEL 仅支持 info、warn、error。" ;; esac
+[[ $FLOW_CONNECT_TIMEOUT =~ ^[1-9][0-9]*(ms|s|m|h)$ ]] || die "连接超时应为正整数加 ms/s/m/h，如 10s。"
+[[ $FLOW_TCP_CONGESTION == bbr || $FLOW_TCP_CONGESTION == system ]] || die "FLOW_TCP_CONGESTION 仅支持 bbr、system。"
+[[ $TZ != /* && $TZ != *..* && -f /usr/share/zoneinfo/$TZ ]] || die "无效的 TZ 时区。"
+case "$FLOW_TLS_TRUST" in
+    certificate)
+        [[ -r $FLOW_TLS_CERT_FILE && -s $FLOW_TLS_CERT_FILE ]] || die "certificate 模式需要可读、非空的 FLOW_TLS_CERT_FILE。"
+        [[ -z $FLOW_TLS_PUBLIC_KEY_SHA256 ]] || die "certificate 模式不能同时配置公钥指纹。"
+        ;;
+    system)
+        [[ -z $FLOW_TLS_CERT_FILE && -z $FLOW_TLS_PUBLIC_KEY_SHA256 ]] || die "system 模式不能同时配置证书文件或公钥指纹。"
+        ;;
+    pin)
+        [[ -z $FLOW_TLS_CERT_FILE && $FLOW_TLS_PUBLIC_KEY_SHA256 =~ ^[A-Za-z0-9+/]{43}=$ ]] \
+            || die "pin 模式需要 Base64 编码的 SHA-256 公钥指纹，不能同时配置证书文件。"
+        ;;
+    *) die "FLOW_TLS_TRUST 仅支持 certificate、system、pin。" ;;
+esac
+
+if [[ -n $FLOW_UPSTREAM_HTTP_SERVER ]]; then
+    valid_host "$FLOW_UPSTREAM_HTTP_SERVER" || die "上游 HTTP 代理地址应为 IP 或域名，不含协议和端口。"
+    valid_port "$FLOW_UPSTREAM_HTTP_PORT" || die "启用上游 HTTP 代理时必须设置有效的 FLOW_UPSTREAM_HTTP_PORT。"
+    [[ $FLOW_UPSTREAM_HTTP_USERNAME != *:* ]] || die "HTTP Basic 用户名不能包含冒号。"
+else
+    [[ -z $FLOW_UPSTREAM_HTTP_PORT && -z $FLOW_UPSTREAM_HTTP_USERNAME &&
+       ! ${FLOW_UPSTREAM_HTTP_PASSWORD+x} && ! ${FLOW_UPSTREAM_HTTP_PASSWORD_FILE+x} ]] \
+        || die "配置上游代理参数时必须同时设置 FLOW_UPSTREAM_HTTP_SERVER。"
+fi
+[[ $FLOW_LOCAL_USERNAME != *:* ]] || die "本地 HTTP Basic 用户名不能包含冒号。"
+# SOCKS5 用户名与密码字段各最多 255 字节。
+[[ $(printf '%s' "$FLOW_LOCAL_USERNAME" | wc -c) -le 255 ]] || die "本地代理用户名不能超过 255 字节。"
+
+install -d -m 0700 "$run_dir"
+work_dir=$(mktemp -d "$run_dir/.init.XXXXXXXX")
+trap 'rm -rf -- "$work_dir"' EXIT
+
+# 读取为 JSON 字符串，保留特殊字符；仅去掉密码文件末尾一组 LF/CRLF。
+secret_json() {
+    local prefix=$1 output=$2 required=$3 value_name="${1}_PASSWORD" file_name="${1}_PASSWORD_FILE" count=0
+    [[ -v $value_name ]] && count=$((count + 1))
+    [[ -v $file_name ]] && count=$((count + 1))
+    [[ $count -le 1 ]] || die "$value_name 与 $file_name 不能同时设置。"
+    if [[ $count == 0 ]]; then
+        [[ $required == false ]] || die "必须设置 $value_name 或 $file_name。"
+        printf '""\n' > "$output"
+        return
+    fi
+    if [[ -v $file_name ]]; then
+        [[ -r ${!file_name} && -s ${!file_name} ]] || die "$file_name 指定的文件不存在、为空或无法读取。"
+        jq -n --rawfile secret "${!file_name}" '$secret | rtrimstr("\n") | rtrimstr("\r")' > "$output"
+    else
+        export "$value_name"
+        jq -n --arg name "$value_name" 'env[$name]' > "$output"
+    fi
+    jq -e 'type == "string" and length > 0 and ((explode | index(0)) == null)' "$output" >/dev/null \
+        || die "$value_name 必须为非空文本且不含 NUL 字节。"
+}
+
+secret_json FLOW "$work_dir/password.json" true
+secret_json FLOW_LOCAL "$work_dir/local-password.json" false
+secret_json FLOW_UPSTREAM_HTTP "$work_dir/upstream-password.json" false
+for prefix in FLOW_LOCAL FLOW_UPSTREAM_HTTP; do
+    username_name="${prefix}_USERNAME"
+    if [[ $prefix == FLOW_LOCAL ]]; then secret_file="$work_dir/local-password.json"
+    else secret_file="$work_dir/upstream-password.json"; fi
+    if [[ -n ${!username_name} ]]; then
+        jq -e 'length > 0' "$secret_file" >/dev/null || die "$username_name 与密码须成对配置。"
+    else
+        jq -e 'length == 0' "$secret_file" >/dev/null || die "$username_name 与密码须成对配置。"
+    fi
+done
+jq -e 'utf8bytelength <= 255' "$work_dir/local-password.json" >/dev/null || die "本地 SOCKS5 密码不能超过 255 字节。"
+
+jq -n --slurpfile password "$work_dir/password.json" \
+    --slurpfile local_password "$work_dir/local-password.json" \
+    --slurpfile upstream_password "$work_dir/upstream-password.json" \
+    -f "$flow_root/etc/client.jq" > "$work_dir/config.json"
+if ! "$core" check -c "$work_dir/config.json" >"$work_dir/check.log" 2>&1; then
+    # 仅识别固定错误标记，避免将配置、密码或其他原始错误详情写入日志。
+    if grep -Fq 'HMFLOW_TCP_CONGESTION:permission:' "$work_dir/check.log"; then
+        die "容器无权选择 bbr；请允许容器网络命名空间选择该算法，或设置 FLOW_TCP_CONGESTION=system。"
+    elif grep -Fq 'HMFLOW_TCP_CONGESTION:' "$work_dir/check.log"; then
+        die "无法启用并回查 bbr；请检查宿主机算法实现、加载状态及 socket 支持，或设置 FLOW_TCP_CONGESTION=system。"
+    fi
+    die "内核配置检查失败，请核对连接参数和可信证书。"
+fi
+chmod 0600 "$work_dir/config.json"
+mv -f -- "$work_dir/config.json" "$run_dir/config.json"
+unset FLOW_PASSWORD FLOW_PASSWORD_FILE FLOW_LOCAL_PASSWORD FLOW_LOCAL_PASSWORD_FILE \
+    FLOW_UPSTREAM_HTTP_PASSWORD FLOW_UPSTREAM_HTTP_PASSWORD_FILE
+rm -rf -- "$work_dir"
+trap - EXIT
+if [[ $mode == check ]]; then
+    echo "HMengine-Flow 客户端配置检查通过。"
+    exit 0
+fi
+echo "HMengine-Flow 客户端启动，HTTP ${FLOW_LISTEN}:${FLOW_HTTP_PORT}/TCP，SOCKS5 ${FLOW_LISTEN}:${FLOW_SOCKS_PORT}/TCP。"
+exec "$core" run -c "$run_dir/config.json"

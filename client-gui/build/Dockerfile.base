@@ -1,0 +1,7 @@
+FROM ubuntu:resolute-20261123
+USER root
+COPY build/IDR-apt-sh build/IDR-build-base-sh build/versions.json /opt/hmflow-build/
+RUN bash /opt/hmflow-build/IDR-build-base-sh
+ENV PATH="/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin" \
+    GOPROXY="https://proxy.golang.org,direct" GOSUMDB="sum.golang.org" GOTOOLCHAIN=local
+WORKDIR /workspace

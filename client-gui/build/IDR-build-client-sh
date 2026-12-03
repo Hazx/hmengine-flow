@@ -1,0 +1,52 @@
+#!/bin/bash
+set -euo pipefail
+cd /workspace
+[[ ${TARGET_OS:-} =~ ^(windows|linux|macos)$ && ${TARGET_ARCH:-} =~ ^(amd64|arm64)$ && ${BUILD_JOBS:-2} =~ ^[1-9][0-9]*$ ]] || { echo '[ERROR] 构建目标无效'; exit 1; }
+export CGO_ENABLED=0 GOTOOLCHAIN=local GOPROXY=https://proxy.golang.org,direct GOSUMDB=sum.golang.org
+export GOOS=$TARGET_OS GOARCH=$TARGET_ARCH GOAMD64=v1
+[[ $TARGET_OS != macos ]] || GOOS=darwin
+readarray -t versions < <(python3 - <<'PY'
+import json
+d=json.load(open('build/versions.json')); print(d['mihomo']); print(d['mihomoCommit']); print(d['electron'])
+PY
+)
+mkdir -p /build/mihomo /build/core /build/licenses /out
+cd /build/mihomo
+git init --quiet
+git remote add origin https://github.com/MetaCubeX/mihomo.git
+git -c http.lowSpeedLimit=1024 -c http.lowSpeedTime=120 fetch --depth 1 origin "refs/tags/v${versions[0]}"
+git checkout --quiet --detach FETCH_HEAD
+[[ $(git rev-parse HEAD) == "${versions[1]}" ]] || { echo '[ERROR] mihomo 提交与锁定值不一致'; exit 1; }
+python3 /workspace/build/patch-core.py /build/mihomo
+gofmt -w main.go adapter/outbound/anytls.go transport/vmess/tls.go transport/vmess/hmflow_tls.go
+go list -mod=readonly -deps . >/dev/null
+go mod verify
+extension=; [[ $TARGET_OS != windows ]] || extension=.exe
+go build -mod=readonly -p "${BUILD_JOBS:-2}" -trimpath -buildvcs=false \
+    -ldflags "-s -w -buildid= -X github.com/metacubex/mihomo/constant.Version=${versions[0]}-hmflow" \
+    -o "/build/core/mihomo${extension}" .
+cp LICENSE /build/licenses/mihomo.LICENSE
+cp /usr/local/go/LICENSE /build/licenses/Go.LICENSE
+cp /workspace/build/hmflow_tls.go /workspace/build/patch-core.py /build/licenses/
+go list -mod=readonly -deps -f '{{with .Module}}{{.Path}}|{{.Version}}|{{.Dir}}{{end}}' . | sed '/^$/d' | sort -u > /build/licenses/modules.local
+while IFS='|' read -r mod version directory; do
+    [[ -n $version && -d $directory ]] || continue
+    for file in "$directory"/LICENSE* "$directory"/LICENCE* "$directory"/NOTICE* "$directory"/COPYING*; do
+        [[ -f $file ]] || continue
+        mkdir -p "/build/licenses/modules/${mod}@${version}"
+        cp -- "$file" "/build/licenses/modules/${mod}@${version}/"
+    done
+done < /build/licenses/modules.local
+cut -d '|' -f 1,2 /build/licenses/modules.local > /build/licenses/modules.txt
+rm /build/licenses/modules.local
+cat > /build/licenses/SOURCE.txt <<EOF
+HMengine-Flow 1.0-r0
+mihomo ${versions[0]}: https://github.com/MetaCubeX/mihomo/tree/${versions[1]}
+The included mihomo core is modified for per-AnyTLS certificate roots, SPKI pinning, TLS 1.3 and parent-stdin lifetime monitoring.
+The corresponding source additions and transformation script are included here and in client-gui/build.
+Electron ${versions[2]}: https://github.com/electron/electron
+Rules: https://github.com/MetaCubeX/meta-rules-dat
+EOF
+cd /workspace
+[[ ${CORE_ONLY:-false} != true ]] || exit 0
+python3 build/package.py "$TARGET_OS" "$TARGET_ARCH"

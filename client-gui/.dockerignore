@@ -1,0 +1,12 @@
+*
+!build/
+!build/**
+!src/
+!src/**
+!assets/
+!assets/**
+!package.json
+!README.md
+!LICENSE
+**/__pycache__
+**/*.pyc

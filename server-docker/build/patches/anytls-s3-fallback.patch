@@ -30,7 +30,7 @@ diff --git a/protocol/anytls/inbound.go b/protocol/anytls/inbound.go
  
  	"github.com/sagernet/sing-box/adapter"
  	"github.com/sagernet/sing-box/adapter/inbound"
-@@ -35,6 +38,7 @@
+@@ -35,10 +38,11 @@
  	logger    logger.ContextLogger
  	listener  *listener.Listener
  	service   *anytls.Service
@@ -38,6 +38,11 @@ diff --git a/protocol/anytls/inbound.go b/protocol/anytls/inbound.go
  }
  
  func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.AnyTLSInboundOptions) (adapter.Inbound, error) {
+ 	inbound := &Inbound{
+ 		Adapter: inbound.NewAdapter(C.TypeAnyTLS, tag),
+-		router:  uot.NewRouter(router, logger),
++		router:  uot.NewRouter(newGuardedUDPRouter(ctx, router), logger),
+ 		logger:  logger,
 @@ -57,6 +61,18 @@
  		paddingScheme = []byte(strings.Join(options.PaddingScheme, "\n"))
  	}

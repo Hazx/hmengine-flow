@@ -1,22 +1,272 @@
 # HMengine-Flow Docker 客户端
 
-本目录用于 Docker 形式的 HMengine-Flow 客户端，通过 TCP + TLS / AnyTLS 连接服务端。
+本目录提供 HMengine-Flow 的 Docker 客户端，同时提供 HTTP 和 SOCKS5 入口，通过 TCP + TLS / AnyTLS 连接服务端，支持上游 HTTP CONNECT 代理及 UDP over TCP。
 
 [返回项目介绍](../README.md) · [服务端说明](../server-docker/README.md)
 
-# 模块说明
+以下构建与测试命令均在本目录（`client-docker/`）执行。
 
-Docker 客户端与服务端共用 `hazx/hmengine-flow` 镜像仓库，通过 `client-<版本号>` tag 区分客户端版本。
+对应镜像及版本：
 
-## 连接约定
+- `hazx/hmengine-flow:client-1.0-r0`
 
-- 配置服务端地址、端口、AnyTLS 密码和 TLS 服务端名称，正常验证证书。
-- 连接方式包括直连和 HTTP CONNECT 代理，代理认证形式为无认证或 Basic 认证。
-- 处理受限网络中的服务端地址解析，不依赖直连 UDP DNS。
-- 与服务端的认证和填充策略协商保持兼容。
-- 服务端默认使用随机自签证书，需通过可信管理通道导入证书或公钥指纹，并使用对应的 TLS 服务端名称；默认不跳过证书验证。
-- ALPN 留空或使用 `http/1.1`，与服务端 HTTPS 回落的协议保持一致。
+# 组件版本
 
-# 镜像环境
+- sing-box：`1.14.7`，提交 `36c518d82febfc36a2ce65ab5557ab14948e9afa`，附加 HMengine-Flow TCP 拥塞控制补丁
+- Go：`1.27.4`，官方工具链包按 SHA-256 校验
+- 编译和运行基础镜像：`ubuntu:resolute-20261123`
+- APT：清华大学镜像站，amd64 使用 `ubuntu`，arm64 使用 `ubuntu-ports`
 
-编译和最终运行均使用 `ubuntu:resolute-20261123` 基础镜像及 root 权限。APT 使用清华大学镜像源，构建阶段读取打包节点导出的代理环境变量。
+上游：[sing-box](https://github.com/SagerNet/sing-box/releases/tag/v1.14.7)、[Go](https://go.dev/dl/)。锁定值见 `build/IDR-buildvar-sh`。APT 软件包由 resolute 仓库解析安装，不锁定仓库快照。
+
+# 使用镜像
+
+## 内部路径映射参考
+
+- 可信服务端证书：可只读挂载到 `/flow_client/certs/server.pem`
+- 自动生成的配置：`/flow_client/run/config.json`，每次启动重新生成，无需持久化
+- 内核及运行脚本：`/flow_client/bin/`
+- 组件版本及许可证：`/flow_client/components.json`、`/flow_client/licenses/`
+- 日志：stdout / stderr，使用 `docker logs` 查看
+
+*容器以 root 运行。运行目录权限为 `0700`，生成配置权限为 `0600`；配置含认证凭据，不应公开。客户端只需服务端公开证书或公钥指纹，不需要服务端私钥。*
+
+## 内部端口参考
+
+- `2079/TCP`：HTTP 代理，支持普通 HTTP 请求和 HTTPS CONNECT。
+- `2080/TCP`：SOCKS5 入口，支持 TCP CONNECT、UDP ASSOCIATE，以及支持 UoT 的调用端提交的 UDP over TCP 请求。
+- 普通 SOCKS5 UDP ASSOCIATE 的本地 UDP 中继端口动态分配，并非固定 `2080/UDP`。
+
+## 创建容器示例
+
+从可信管理通道取得公开证书及 `identity.json` 中的 `server_name`，参照[服务端连接约定](../server-docker/README.md#客户端连接约定)配置客户端信任。
+
+```shell
+install -d -m 700 /srv/hmengine-flow/client
+umask 077
+printf '%s' '你的密码' > /srv/hmengine-flow/client/password
+cp ./server-cert.pem /srv/hmengine-flow/client/server.pem
+
+docker run -d \
+    --name hmengine-flow-client \
+    --restart unless-stopped \
+    --network host \
+    -v /srv/hmengine-flow/client/password:/run/secrets/flow-password:ro \
+    -v /srv/hmengine-flow/client/server.pem:/flow_client/certs/server.pem:ro \
+    -e FLOW_SERVER=服务器IP \
+    -e FLOW_SERVER_PORT=8443 \
+    -e FLOW_PASSWORD_FILE=/run/secrets/flow-password \
+    -e FLOW_TLS_SERVER_NAME=证书中的server_name \
+    -e FLOW_TLS_CERT_FILE=/flow_client/certs/server.pem \
+    -e FLOW_LISTEN=127.0.0.1 \
+    hazx/hmengine-flow:client-1.0-r0
+```
+
+Linux 使用 host 网络可直接访问动态 SOCKS5 UDP 中继，不设置 `-p`。示例仅允许宿主机本地访问；局域网访问需调整 `FLOW_LISTEN`，配置本地认证和防火墙规则。
+
+仅使用 HTTP、SOCKS5 TCP 或支持 UoT 的调用端时，可改为 bridge 网络：去掉 `--network host`、设置 `FLOW_LISTEN=0.0.0.0`，增加以下映射：
+
+```shell
+-p 127.0.0.1:2079:2079/tcp \
+-p 127.0.0.1:2080:2080/tcp
+```
+
+仅映射 `2080/UDP` 不能让动态 UDP ASSOCIATE 在 bridge 模式下正常工作。同机其他容器可使用 `--network container:hmengine-flow-client` 共享其网络命名空间，访问 `127.0.0.1:2079` 和 `127.0.0.1:2080`。
+
+## 应用使用示例
+
+```shell
+curl --proxy http://127.0.0.1:2079 https://example.com/
+curl --proxy socks5h://127.0.0.1:2080 https://example.com/
+```
+
+`socks5h` 将目标域名交给代理处理；HTTP 代理同样将目标域名交给服务端解析。应用若自行解析域名，其 DNS 行为由应用决定。
+
+启用本地认证时，在容器参数中增加 `-e FLOW_LOCAL_USERNAME=local -e FLOW_LOCAL_PASSWORD=你的本地代理密码`，两个入口同时生效。例如 `curl --proxy-user 'local:你的本地代理密码' --proxy http://127.0.0.1:2079 https://example.com/`。
+
+## 环境变量
+
+环境变量 | 功能说明 | 参数值 | 默认值 | 仅可通过环境变量配置
+---|---|---|---|---
+FLOW_SERVER | 服务端地址，必填，不带协议或端口 | IP / 域名 | 无 | √
+FLOW_SERVER_PORT | 服务端对外 TCP 端口 | `1`~`65535` | `8443` | √
+FLOW_PASSWORD | AnyTLS 密码，与文件来源二选一 | 非空字符串 | 无 | √
+FLOW_PASSWORD_FILE | AnyTLS 密码文件 | 容器内文件路径 | 无 | √
+FLOW_LISTEN | 两个入口的监听 IP | IPv4 / IPv6 | `0.0.0.0` | √
+FLOW_HTTP_PORT | HTTP 入口端口 | `1`~`65535` | `2079` | √
+FLOW_SOCKS_PORT | SOCKS5 入口端口，与 HTTP 不同 | `1`~`65535` | `2080` | √
+FLOW_UDP_ENABLED | 接受 UDP 并通过 AnyTLS TCP 隧道转发 | `true` / `false` | `true` | √
+FLOW_TLS_SERVER_NAME | TLS 名称，自签证书使用对应 SAN 名称 | DNS 名称 / IP | `FLOW_SERVER` | √
+FLOW_TLS_TRUST | 服务端身份验证模式 | `certificate` / `system` / `pin` | `certificate` | √
+FLOW_TLS_CERT_FILE | certificate 模式的可信证书或 CA 文件 | PEM 文件路径 | 无 | √
+FLOW_TLS_PUBLIC_KEY_SHA256 | pin 模式的 SHA-256 公钥指纹 | Base64 字符串 | 无 | √
+FLOW_TLS_MIN_VERSION | 最低 TLS 版本 | `1.2` / `1.3` | `1.3` | √
+FLOW_LOCAL_USERNAME | 两个本地入口共用的用户名 | 不含冒号，最多 255 字节 | 空，关闭认证 | √
+FLOW_LOCAL_PASSWORD | 本地代理密码 | 非空文本，最多 255 字节 | 无 | √
+FLOW_LOCAL_PASSWORD_FILE | 本地代理密码文件，与上一项二选一 | 文件路径 | 无 | √
+FLOW_UPSTREAM_HTTP_SERVER | 上游 HTTP CONNECT 代理地址 | IP / 域名 | 空，直连 | √
+FLOW_UPSTREAM_HTTP_PORT | 启用上游代理时必填 | `1`~`65535` | 无 | √
+FLOW_UPSTREAM_HTTP_USERNAME | 上游 Basic 认证用户名 | 不含冒号的非空文本 | 空，关闭认证 | √
+FLOW_UPSTREAM_HTTP_PASSWORD | 上游 Basic 认证密码 | 非空文本 | 无 | √
+FLOW_UPSTREAM_HTTP_PASSWORD_FILE | 上游密码文件，与上一项二选一 | 文件路径 | 无 | √
+FLOW_DNS_SERVER | 解析服务端或上游代理自身地址的 TCP DNS | IP 地址 | `223.5.5.5` | √
+FLOW_DNS_PORT | TCP DNS 端口 | `1`~`65535` | `53` | √
+FLOW_CONNECT_TIMEOUT | 建立底层 TCP 连接的超时 | 正整数加 `ms` / `s` / `m` / `h` | `10s` | √
+FLOW_TCP_CONGESTION | 为底层 TCP 连接选择拥塞算法 | `bbr` / `system` | `bbr` | √
+FLOW_LOG_LEVEL | 日志级别 | `info` / `warn` / `error` | `warn` | √
+TZ | 日志时区 | 系统时区名称 | `Asia/Shanghai` | √
+
+**Tips:**
+
+- 每组密码及对应 `_FILE` 来源互斥，显式空值也视为选择了该来源。密码文件仅去掉末尾一组 LF/CRLF，不接受空密码或 NUL 字节。
+- 本地认证和上游 Basic 认证分别要求用户名与密码成对配置，独立于 AnyTLS 密码。
+- `certificate` 导入证书并验证证书链、有效期和 TLS 名称；`system` 使用系统 CA。自签证书优先使用 `certificate`。
+- `pin` 固定叶证书公钥 SHA-256，按锁定内核的语义替代证书链、有效期和名称校验，与 certificate 模式互斥。TLS 名称仍用于 SNI；指纹须通过可信管理通道取得，不从首次未认证连接自动学习。
+- 不提供接受任意证书的选项。最低 TLS 版本默认 1.3，ALPN 为 `http/1.1`，加密套件由 Go TLS 协商。
+- AnyTLS 使用内置会话复用及填充协商，与服务端自定义填充策略协商，使用锁定内核的默认会话参数。
+- 修改环境变量后重新创建容器；修改密码文件或证书后重启客户端，重新生成及检查配置。
+
+## 经上游 HTTP 代理连接
+
+容器参数增加：
+
+```shell
+-e FLOW_UPSTREAM_HTTP_SERVER=代理IP \
+-e FLOW_UPSTREAM_HTTP_PORT=3128 \
+-e FLOW_UPSTREAM_HTTP_USERNAME=你的代理用户名 \
+-e FLOW_UPSTREAM_HTTP_PASSWORD=你的代理密码
+```
+
+无需认证时省略最后两项。上游使用 HTTP/1.1 CONNECT，支持无认证和 Basic 认证，需要允许连接服务端对外端口。AnyTLS TLS 握手在隧道内完成，继续验证服务端身份。
+
+服务端域名交给上游代理解析。上游代理自身使用域名时，由配置的 TCP DNS 解析；只能访问代理的网络可填写代理 IP，避免额外 DNS 访问。直连时，服务端域名通过 TCP DNS 解析。构建节点的 `http_proxy` 等变量不会自动作为运行时代理。
+
+## UDP over TCP
+
+普通应用通过 SOCKS5 UDP ASSOCIATE 将数据报发送给本地客户端，客户端使用 UoT v2 封装，经 AnyTLS TCP + TLS 隧道发送到服务端，再由服务端通过 UDP 访问目标，响应按原路径返回。
+
+- 客户端到服务端只需 TCP；服务端仍只开放 AnyTLS TCP 入站端口，需要允许 UDP 出站及返回流量。
+- 两端的 `FLOW_UDP_ENABLED` 均须开启；任一端关闭都会拒绝 UDP 转发。
+- 普通 HTTP 入口承载 TCP；UDP ASSOCIATE 在应用到本地客户端这一段需要 UDP。
+- 本地也只能 TCP 时，调用端须支持 SOCKS TCP + UoT v2。设置普通应用的 HTTP 代理不能自动接管其原始 UDP socket。
+- UDP 使用服务端 DNS 及地址限制，服务端对 UoT 会话的后续数据包目标单独检查。
+- UDP 数据仍受 TCP 有序交付和重传等待影响。空闲会话按内核默认超时释放，SOCKS 控制连接关闭时释放对应 UDP 会话。
+
+## 健康检查与连接检查
+
+Docker 健康检查验证本地 HTTP 响应和 SOCKS5 协议协商，不依赖服务端可达性。完整链路检查通过 HTTP 入口访问指定目标，覆盖上游 CONNECT、AnyTLS 认证、服务端 TLS 信任及目标访问：
+
+```shell
+docker exec hmengine-flow-client /flow_client/bin/client.sh probe
+docker exec hmengine-flow-client /flow_client/bin/client.sh probe https://你的检测网站/
+```
+
+默认发送 HEAD 到 `https://example.com/`，不跟随重定向。代理认证、连接错误或 5xx 状态导致检查失败。容器命令 `check` 只生成并校验配置；`version` 输出内核版本。
+
+## BBRv3 拥塞控制
+
+`FLOW_TCP_CONGESTION` 默认 `bbr`，为本程序指定的 TCP socket 选择并回查算法；`system` 不设置此选项，沿用系统默认。默认创建容器示例要求运行节点支持 bbr；需要沿用系统默认时增加 `-e FLOW_TCP_CONGESTION=system`。
+
+作用于直连服务端的底层 TCP，或启用上游 HTTP CONNECT 时连接上游代理的底层 TCP；本地 HTTP/SOCKS 入口和引导 DNS 使用系统默认。
+
+Google BBRv3 在 Linux 中的注册名仍为 `bbr`。宿主机实际加载的实现决定其版本，仅看到 `bbr` 名称或较新的内核版本号，不能证明运行的是 v3。项目选择已有实现，不安装内核或模块、不写 sysctl、不修改宿主机路由与队列。最低 TLS、认证、填充及 AnyTLS 通信格式保持一致。
+
+启动配置检查使用临时 TCP socket 验证算法可用性和权限，不建立外部连接；实际拨号及监听设置后回查，并在连接建立和接受时再次检查。算法不可用、无权限或实际值不一致时失败，不自动切换为其他算法。`system` 模式不执行这些算法选择操作。
+
+### 宿主机配合
+
+1. **运行真正提供 BBRv3 的内核。** 根据内核构建来源、补丁及模块版本确认实现，模块形式须在容器启动前可用。`uname -r` 和可用算法列表只能辅助检查，不能单独鉴定 BBRv3。
+2. **允许容器选择 bbr。** 容器所处网络命名空间的 `tcp_available_congestion_control` 应包含 `bbr`，权限策略应允许本进程选择它。普通容器可使用允许列表内的算法；root 身份不等于自动具有 `CAP_NET_ADMIN`。优先由宿主机管理相应命名空间的允许列表，不需要授予容器加载内核模块的权限。
+3. **配置并检查实际出口 pacing。** 推荐实际出口使用 `fq`，多队列网卡检查 `mq` 下的各个叶子队列；经过隧道时同时检查实际承载流量的出口。宿主机配置管理可使用 `net.core.default_qdisc=fq` 作为新建队列的默认值，但它不自动替换现有网卡队列；veth 显示 `noqueue` 也不能说明物理出口如何排队。现代内核具备内部 TCP pacing，fq 并非硬性启动条件，高负载场景仍值得优先配置并测量效果。
+4. **保留窗口自动调优。** 使用 TCP 接收缓冲区自动调优，依据“带宽 × RTT”检查 `tcp_rmem`、`tcp_wmem` 等上限是否限制窗口。同步检查内存、CPU 配额、网卡和虚拟化瓶颈，不套用统一的超大缓冲区参数，不因启用 BBR 就关闭常规卸载能力。
+5. **按网络条件决定 ECN。** 普通公网不盲目套用仅适用于已确认 DCTCP/L4S 环境的 `ecn_low` 路由标记。BBR 不依赖开启这种标记才能工作。
+
+以下检查在宿主机执行，`eth0` 替换成实际出口网卡：
+
+```shell
+uname -r
+sysctl net.ipv4.tcp_available_congestion_control net.ipv4.tcp_allowed_congestion_control
+sysctl net.core.default_qdisc net.ipv4.tcp_moderate_rcvbuf
+tc -s qdisc show dev eth0
+```
+
+检查容器命名空间看到的算法及允许列表：
+
+```shell
+docker exec hmengine-flow-client cat /proc/sys/net/ipv4/tcp_available_congestion_control
+docker exec hmengine-flow-client cat /proc/sys/net/ipv4/tcp_allowed_congestion_control
+```
+
+host 网络模式可在宿主机用 `ss -tin` 检查实际连接；bridge 模式可从宿主机进入容器的网络命名空间检查：
+
+```shell
+nsenter -t "$(docker inspect -f '{{.State.Pid}}' hmengine-flow-client)" -n ss -tin
+```
+
+应结合实际连接的 `bbr`、pacing、RTT、重传及吞吐判断运行效果。应用显式选择 bbr 时无需把宿主机所有程序的默认算法一并改为 bbr；需要其他程序也使用时，由宿主机配置管理单独决定。
+
+拥塞控制作用于发送方向：服务端主要影响下载方向，客户端主要影响上传方向。经上游 HTTP CONNECT 代理时，两段 TCP 分别受各自发送端控制，本程序不能替中间代理选择其算法。UDP over TCP 受益于承载它的 TCP 算法，服务端到 UDP 目标的一段仍为 UDP。效果依赖线路，应对比有效吞吐、RTT、重传和业务延迟，不以算法名称承诺固定提升。
+
+参考：[Google BBRv3](https://github.com/google/bbr/blob/v3/README.md)、[BBR pacing 与 fq](https://github.com/google/bbr/blob/master/Documentation/bbr-quick-start.md)、[Linux TCP socket 接口](https://man7.org/linux/man-pages/man7/tcp.7.html)。
+
+# 编译与打包
+
+需要 root 权限的 Linux 打包节点、BuildKit、Linux Docker 引擎及 gzip。支持 amd64、arm64，按 Docker 引擎当前架构构建。
+
+```shell
+bash build.sh
+```
+
+默认 Go 包编译并行度为 2，可用 `bash build.sh 4` 调整。输出为 `output/hmengine-flow-client-1.0-r0-<架构>.tar.gz`，镜像保留在本地 Docker 引擎。
+
+## 构建代理与依赖
+
+```shell
+export http_proxy=http://proxy.example.com:2079
+export https_proxy="$http_proxy"
+export no_proxy=localhost,127.0.0.1
+bash build.sh 4
+```
+
+脚本读取进程导出的大小写代理变量，小写优先，包括显式空值；HTTPS 代理未设置时沿用 HTTP 代理。通过 Docker 预定义参数传递，不写入最终 ENV。基础镜像拉取需单独配置 Docker daemon / BuildKit 代理；构建容器中的 `127.0.0.1` 指容器自身，应填写其网络可访问的代理地址。
+
+Go 模块使用 `GOPROXY=https://proxy.golang.org,direct`、`GOSUMDB=sum.golang.org`。源码校验固定提交，工具链校验锁定 SHA-256。编译使用 `CGO_ENABLED=0`、`-mod=readonly`、`-trimpath`、`-buildvcs=false` 及裁剪符号参数，不附加 QUIC、TUN 或管理 API 构建标签。flow-check 使用 Go 标准库编译。
+
+编译前检查并应用 `build/patches/tcp-congestion.patch`，加入 `build/src/hmflowtcp/` 中的源码，实现逐连接 TCP 拥塞控制及回查。补丁、附加源码和构建脚本随项目提供，组件清单标明已修改上游。构建节点不需要具备 BBR 支持，运行节点需要满足所选算法的要求。
+
+## 最终镜像精简
+
+编译与运行阶段分离，最终仅复制内核、检查工具、脚本、模板、组件信息及许可证。运行阶段安装 Bash、jq、CA 证书、时区数据及必要依赖，使用 `--no-install-recommends`，同一层清理 APT 下载包、缓存、索引及安装日志。Go、Git、源码、模块缓存及测试文件不进入最终镜像。
+
+构建后检查体积和文件：
+
+```shell
+docker image inspect hazx/hmengine-flow:client-1.0-r0 --format '{{.Size}}'
+docker history hazx/hmengine-flow:client-1.0-r0
+docker run --rm --entrypoint bash hazx/hmengine-flow:client-1.0-r0 -c \
+    'du -sh /flow_client /var/lib/apt/lists /var/cache/apt/archives; command -v go git gcc || true'
+```
+
+## 测试
+
+Linux / WSL 安装 Python 3、Bash、jq、OpenSSL 后执行参数及构建编排测试，使用内核和 Docker 替身：
+
+```shell
+python3 tests/test_client.py
+python3 tests/test_client.py --core /path/to/sing-box
+```
+
+`--core` 使用带项目补丁的实际内核检查生成配置，运行节点须能选择默认的 bbr。覆盖默认端口、密码文件和特殊字符、认证互斥、TLS 模式、上游代理、IPv6、UDP 开关、BBR 默认值及 system 模式、错误信息脱敏、配置权限及镜像导出失败处理。
+
+真实内核联调需要锁定的干净源码、Go 工具链及模块缓存或网络访问：
+
+```shell
+git clone --depth 1 --branch v1.14.7 https://github.com/SagerNet/sing-box.git /tmp/sing-box-tests
+GOMAXPROCS=2 python3 tests/check_client.py --source /tmp/sing-box-tests
+```
+
+脚本在临时副本应用服务端补丁，检查真实 HTTP、HTTPS CONNECT、SOCKS5、本地认证、证书及公钥信任、TCP DNS、上游 CONNECT 无认证和 Basic 认证、UDP 往返及后续目标限制。UDP 目标经测试路由映射至本地回显服务，不依赖外部 UDP 服务。脚本不修改传入源码、不构建 Docker 镜像。
+
+WSL 1 不支持部分 Linux 优化 UDP 读取系统调用，可在测试命令末尾增加 `--portable-udp`，仅在测试中采用普通 PacketConn 读写；该模式不检查优化读取路径，不改变镜像中的内核。可用 `--run 测试名称正则` 运行指定测试。
+
+BBR 主机验收使用 `GOMAXPROCS=2 python3 tests/check_client.py --source /tmp/sing-box-tests --require-bbr`。它要求原生 bbr 可选择，运行监听继承、拨号回查及 BBR 模式的直连和上游 CONNECT / UDP 联调；缺少支持时失败。默认测试在内核不支持 socket 选项时跳过对应原生用例，使用 system 模式回归普通链路；系统调用替身覆盖权限不足、算法不可用及回查不一致。测试选择名称 bbr，v3 实现由宿主机内核来源确认，不以此替代性能测量。

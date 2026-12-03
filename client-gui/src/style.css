@@ -1,0 +1,63 @@
+:root{font-family:system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;color:#23314a;background:#f5f7fa;font-size:14px}
+*{box-sizing:border-box}
+body{margin:0;display:flex;min-height:100vh}
+aside{position:fixed;width:210px;height:100vh;background:#fff;border-right:1px solid #e3e8f0;padding:30px 20px;display:flex;flex-direction:column}
+.brand{font-size:22px;font-weight:750;display:flex;align-items:center;justify-content:center;min-height:28px;flex-shrink:0;letter-spacing:-.7px}
+.brand-name{white-space:nowrap;min-width:0}
+.brand span{color:#2466df}
+nav{display:grid;gap:8px;margin-top:28px;flex-shrink:0}
+nav button{text-align:left;border:0;background:none;color:#647087;padding:13px 18px;font-weight:600}
+nav button.active{background:#edf3ff;color:#215ed0}
+.sidebar-bottom{margin-top:auto;color:#7b879b;font-size:12px}
+.sidebar-bottom small{display:block;padding:15px 0 0 17px}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#a0a9b7;margin-right:8px}
+.dot.on{background:#24a17c}
+main{margin-left:210px;padding:30px 38px;width:calc(100% - 210px)}
+header{display:flex;align-items:center;justify-content:space-between;margin-bottom:30px}
+h1{font-size:27px;margin:6px 0 0;letter-spacing:-.6px}
+h2{font-size:17px;margin:0 0 8px}
+h3{font-size:14px;margin:24px 0 10px}
+p{line-height:1.7}
+.controls{display:flex;gap:10px;align-items:center}
+.section-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:18px}
+.section-heading p{margin:0;color:#8490a3;font-size:12px}
+.section-heading button+button{margin-left:8px}
+button,select,input,textarea{font:inherit}
+button{border:1px solid #dce3ee;border-radius:7px;background:#fff;padding:9px 14px;color:#34445f;cursor:pointer}
+button:hover{border-color:#8caee9;background:#f8faff}
+button:disabled{opacity:.5;cursor:wait}
+.primary{background:#2868dd;color:#fff;border-color:#2868dd}
+.primary:hover{background:#215cc7;color:#fff}
+.danger{color:#b94444}
+.card{background:#fff;border:1px solid #e2e7ef;border-radius:11px;padding:24px;margin-bottom:20px}
+.line-list{display:grid;gap:11px;margin-bottom:20px}
+.line{border:1px solid #e0e6ef;border-radius:9px;background:#fff;padding:18px;display:flex;align-items:center;justify-content:space-between;gap:14px}
+.line.selected{border-color:#5288e7;background:#f9fbff;box-shadow:inset 3px 0 #2868dd}
+.line h3{margin:0 0 7px;font-size:14px}
+.line p{margin:0;color:#8993a3;font-size:12px}
+.line-actions{display:flex;align-items:center;gap:8px;flex-shrink:0}
+.line-actions button{font-size:12px;padding:6px 10px}
+.latency{color:#2a8a6d;min-width:58px;text-align:right;font-size:12px}
+.empty{padding:65px 30px;text-align:center;color:#8a95a7;border:1px dashed #dce3ee;border-radius:10px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:16px}
+label{display:flex;flex-direction:column;gap:8px;color:#58667c;font-size:12px}
+input,select,textarea{padding:10px 11px;border:1px solid #dce3ec;border-radius:6px;background:white;min-width:0;color:#26354b}
+input:focus,select:focus,textarea:focus{outline:2px solid #c9dcff;border-color:#7aa2ea}
+textarea{resize:vertical;font-family:ui-monospace,monospace;line-height:1.6}
+small,.muted{color:#8793a7;font-size:12px;line-height:1.6}
+.toggle{flex-direction:row;align-items:center;gap:10px;font-size:13px;margin:13px 0}
+.toggle input{accent-color:#2868dd;width:16px;height:16px}
+.switch-list{margin:20px 0}
+.form-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:25px}
+#certificate-fields{margin-top:20px}
+#cert-summary{margin-left:12px}
+#pin-fields{margin-top:16px}
+#message{padding:12px 15px;border:1px solid #dbb979;background:#fff7e8;color:#825d25;border-radius:7px;margin-bottom:20px;white-space:pre-wrap}
+#message.success{background:#edf9f3;border-color:#b7dfca;color:#276648}
+.path{overflow-wrap:anywhere;color:#7b879b;font-family:monospace;font-size:11px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:550px;overflow:auto;font-size:11px;line-height:1.8;color:#607087}
+footer{font-size:11px;color:#a0a9b8;margin-top:35px}
+button:focus-visible{outline:2px solid #79a2ed;outline-offset:2px}
+[hidden]{display:none!important}
+:root .line>div:first-child{min-width:0}
+.line h3,.line p{overflow-wrap:anywhere}

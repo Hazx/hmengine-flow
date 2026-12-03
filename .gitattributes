@@ -2,7 +2,13 @@
 *.sh text eol=lf
 IDR-*-sh text eol=lf
 Dockerfile text eol=lf
+Dockerfile.* text eol=lf
+*.cjs text eol=lf
+*.py text eol=lf
+*.ps1 text eol=lf
 *.jq text eol=lf
 *.go text eol=lf
 *.patch text eol=lf
+# 补丁上下文前缀允许空行标记及源码制表符。
+*.patch whitespace=-blank-at-eol,-space-before-tab
 *.md text eol=lf

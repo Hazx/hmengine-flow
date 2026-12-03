@@ -15,7 +15,7 @@
 # 组件版本
 
 - 项目版本：`1.0-r0`
-- sing-box：`1.14.7`，源码提交 `36c518d82febfc36a2ce65ab5557ab14948e9afa`，附加 HMengine-Flow S3 回落补丁
+- sing-box：`1.14.7`，源码提交 `36c518d82febfc36a2ce65ab5557ab14948e9afa`，附加 HMengine-Flow TCP 拥塞控制、S3 回落及 UDP 逐包目标检查
 - Go 编译工具链：`1.27.4`，官方 Linux 发行包按 SHA-256 校验
 - 编译环境和最终运行环境基础镜像：`ubuntu:resolute-20261123`
 - APT 源：清华大学镜像站，amd64 使用 `ubuntu`，arm64 使用 `ubuntu-ports`
@@ -90,10 +90,12 @@ FLOW_TLS_CERT | PEM 格式证书链路径 | 文件路径 | `/flow_server/certs/f
 FLOW_TLS_KEY | PEM 格式未加密私钥路径 | 文件路径 | `/flow_server/certs/privkey.pem` | √
 FLOW_TLS_MIN_VERSION | 最低 TLS 版本 | `1.2` / `1.3` | `1.3` | √
 FLOW_FALLBACK_ENABLED | 认证失败的 S3 风格 HTTPS 回落 | `true` / `false` | `true` | √
+FLOW_UDP_ENABLED | 接受 AnyTLS TCP 隧道内封装的 UDP 请求 | `true` / `false` | `true` | √
 FLOW_DNS_SERVER | 支持 TCP 查询的 DNS 服务器 IP | IP 地址，不接受域名 | `1.1.1.1` | √
 FLOW_DNS_PORT | TCP DNS 端口 | `1`~`65535` | `53` | √
 FLOW_LOG_LEVEL | 内核日志级别 | `info` / `warn` / `error` | `warn` | √
 FLOW_CONNECT_TIMEOUT | 连接目标服务超时 | 正整数加 `ms` / `s` / `m` / `h` | `10s` | √
+FLOW_TCP_CONGESTION | 为 AnyTLS 监听及目标 TCP 出站选择拥塞算法 | `bbr` / `system` | `bbr` | √
 FLOW_PADDING_FILE | 自定义填充策略 JSON 文件 | 文件路径 | 空，使用内核默认策略 | √
 TZ | 日志时区 | 系统时区名称 | `Asia/Shanghai` | √
 
@@ -123,7 +125,7 @@ TLS 握手完成后，合法 AnyTLS 认证继续代理；认证失败的 HTTP �
 DNS 传输 | TCP，不使用系统 UDP DNS 作为域名引导
 目标域名解析 | 在服务端通过指定 DNS 解析
 目标 IPv4 / IPv6 | 优先 IPv4
-UDP 目标转发 | 拒绝
+UDP 目标转发 | 默认开启，通过 AnyTLS TCP 隧道承载 UoT；`FLOW_UDP_ENABLED=false` 时拒绝
 目标地址限制 | 域名解析后检查，拒绝内核判定的私有地址，以及额外列出的保留、共享和组播地址段
 默认监听 | `0.0.0.0:8443`
 容器运行用户 | `root`
@@ -134,6 +136,8 @@ TLS ALPN | `http/1.1`；本版回落不宣称支持 HTTP/2
 健康检查 | 每 30 秒探测本地 TCP 监听状态
 
 如需访问服务端内网目标，须另行规划相应地址放行规则，本版不提供任意配置覆盖入口。
+
+UDP over TCP 不增加服务端 UDP 监听端口，客户端仍连接 `8443/TCP`。服务端解封装后需要允许 UDP 出站及返回流量，其域名通过既有 TCP DNS 解析。每个 UDP 数据包的目标单独检查，拒绝私有、共享、链路本地、组播及指定保留地址；域名固定到已检查的 IP，防止同一 UoT 会话改变目标绕过限制。客户端和服务端的 UDP 开关均须开启。
 
 ## 客户端连接约定
 
@@ -157,6 +161,52 @@ curl --cacert ./server-cert.pem \
 ```
 
 [Docker 客户端](../client-docker/README.md)与[桌面客户端](../client-gui/README.md)遵循上述连接约定。服务端使用标准 AnyTLS 协议。
+
+## BBRv3 拥塞控制
+
+`FLOW_TCP_CONGESTION` 默认 `bbr`，为本程序指定的 TCP socket 选择并回查算法；`system` 不设置此选项，沿用系统默认。默认创建容器示例要求运行节点支持 bbr；需要沿用系统默认时增加 `-e FLOW_TCP_CONGESTION=system`。
+
+作用于 AnyTLS 监听及其接受的 TCP 连接、直接访问目标的 TCP 出站。HTTPS 回落共用该监听；DNS 连接使用系统默认，UDP 目标出站不设置 TCP 选项。
+
+Google BBRv3 在 Linux 中的注册名仍为 `bbr`。宿主机实际加载的实现决定其版本，仅看到 `bbr` 名称或较新的内核版本号，不能证明运行的是 v3。项目选择已有实现，不安装内核或模块、不写 sysctl、不修改宿主机路由与队列。最低 TLS、认证、填充及 AnyTLS 通信格式保持一致。
+
+启动配置检查使用临时 TCP socket 验证算法可用性和权限，不建立外部连接；实际拨号及监听设置后回查，并在连接建立和接受时再次检查。算法不可用、无权限或实际值不一致时失败，不自动切换为其他算法。`system` 模式不执行这些算法选择操作。
+
+### 宿主机配合
+
+1. **运行真正提供 BBRv3 的内核。** 根据内核构建来源、补丁及模块版本确认实现，模块形式须在容器启动前可用。`uname -r` 和可用算法列表只能辅助检查，不能单独鉴定 BBRv3。
+2. **允许容器选择 bbr。** 容器所处网络命名空间的 `tcp_available_congestion_control` 应包含 `bbr`，权限策略应允许本进程选择它。普通容器可使用允许列表内的算法；root 身份不等于自动具有 `CAP_NET_ADMIN`。优先由宿主机管理相应命名空间的允许列表，不需要授予容器加载内核模块的权限。
+3. **配置并检查实际出口 pacing。** 推荐实际出口使用 `fq`，多队列网卡检查 `mq` 下的各个叶子队列；经过隧道时同时检查实际承载流量的出口。宿主机配置管理可使用 `net.core.default_qdisc=fq` 作为新建队列的默认值，但它不自动替换现有网卡队列；veth 显示 `noqueue` 也不能说明物理出口如何排队。现代内核具备内部 TCP pacing，fq 并非硬性启动条件，高负载场景仍值得优先配置并测量效果。
+4. **保留窗口自动调优。** 使用 TCP 接收缓冲区自动调优，依据“带宽 × RTT”检查 `tcp_rmem`、`tcp_wmem` 等上限是否限制窗口。同步检查内存、CPU 配额、网卡和虚拟化瓶颈，不套用统一的超大缓冲区参数，不因启用 BBR 就关闭常规卸载能力。
+5. **按网络条件决定 ECN。** 普通公网不盲目套用仅适用于已确认 DCTCP/L4S 环境的 `ecn_low` 路由标记。BBR 不依赖开启这种标记才能工作。
+
+以下检查在宿主机执行，`eth0` 替换成实际出口网卡：
+
+```shell
+uname -r
+sysctl net.ipv4.tcp_available_congestion_control net.ipv4.tcp_allowed_congestion_control
+sysctl net.core.default_qdisc net.ipv4.tcp_moderate_rcvbuf
+tc -s qdisc show dev eth0
+```
+
+检查容器命名空间看到的算法及允许列表：
+
+```shell
+docker exec hmengine-flow-server cat /proc/sys/net/ipv4/tcp_available_congestion_control
+docker exec hmengine-flow-server cat /proc/sys/net/ipv4/tcp_allowed_congestion_control
+```
+
+host 网络模式可在宿主机用 `ss -tin` 检查实际连接；bridge 模式可从宿主机进入容器的网络命名空间检查：
+
+```shell
+nsenter -t "$(docker inspect -f '{{.State.Pid}}' hmengine-flow-server)" -n ss -tin
+```
+
+应结合实际连接的 `bbr`、pacing、RTT、重传及吞吐判断运行效果。应用显式选择 bbr 时无需把宿主机所有程序的默认算法一并改为 bbr；需要其他程序也使用时，由宿主机配置管理单独决定。
+
+拥塞控制作用于发送方向：服务端主要影响下载方向，客户端主要影响上传方向。经上游 HTTP CONNECT 代理时，两段 TCP 分别受各自发送端控制，本程序不能替中间代理选择其算法。UDP over TCP 受益于承载它的 TCP 算法，服务端到 UDP 目标的一段仍为 UDP。效果依赖线路，应对比有效吞吐、RTT、重传和业务延迟，不以算法名称承诺固定提升。
+
+参考：[Google BBRv3](https://github.com/google/bbr/blob/v3/README.md)、[BBR pacing 与 fq](https://github.com/google/bbr/blob/master/Documentation/bbr-quick-start.md)、[Linux TCP socket 接口](https://man7.org/linux/man-pages/man7/tcp.7.html)。
 
 # 编译与打包
 
@@ -197,7 +247,7 @@ bash build.sh 8
 
 ## 编译参数
 
-内核从固定 tag 获取源码，验证对应 Git 提交，先检查并应用 `build/patches/anytls-s3-fallback.patch`，再加入 `build/src/` 中的回落源码。Go 官方工具链包验证固定 SHA-256。构建时启用 Go 模块校验，不使用 `latest` 获取内核或工具链。
+内核从固定 tag 获取源码，验证对应 Git 提交，依次检查并应用 `build/patches/tcp-congestion.patch` 和 `build/patches/anytls-s3-fallback.patch`，再加入 `build/src/` 中的拥塞控制、回落及 UDP 逐包检查源码。Go 官方工具链包验证固定 SHA-256。构建时启用 Go 模块校验，不使用 `latest` 获取内核或工具链。构建节点不需要具备 BBR 支持。
 
 ```shell
 CGO_ENABLED=0 GOTOOLCHAIN=local \
@@ -234,9 +284,9 @@ Linux / WSL 中安装 Python 3、Bash、jq、OpenSSL 后，可执行：
 python3 tests/test_server.py
 ```
 
-测试覆盖密码特殊字符、密码文件边界、认证冲突、多用户、证书匹配、随机证书生成与复用、IPv4/IPv6、TCP 配置、本地健康检查及构建编排。测试使用内核和 Docker 替身，检查配置生成及脚本逻辑。
+测试覆盖密码特殊字符、密码文件边界、认证冲突、多用户、证书匹配、随机证书生成与复用、IPv4/IPv6、TCP 配置、UDP 开关、本地健康检查及构建编排。测试使用内核和 Docker 替身，检查配置生成及脚本逻辑。
 
-如已有通过本项目构建流程制作的带补丁 sing-box，可额外执行真实内核配置检查；原版内核不认识新增的 `s3_fallback` 配置：
+如已有通过本项目构建流程制作的带补丁 sing-box，可额外执行真实内核配置检查，节点须能选择默认的 bbr；原版内核不认识新增的 `s3_fallback` 和 `tcp_congestion_control` 配置：
 
 ```shell
 python3 tests/test_server.py --core /path/to/sing-box
@@ -252,6 +302,10 @@ GOMAXPROCS=2 python3 tests/check_fallback.py --source /tmp/sing-box-tests
 脚本验证源码提交，复制到临时目录后应用补丁，用锁定的 Go 1.27.4 执行测试，不修改传入的工作区、不构建 Docker 镜像。测试覆盖 S3 响应、随机请求标识、HEAD、连接生命周期、认证首包超时清理、强制 TLS，以及同一个本地 TLS 监听上的未授权 HTTPS 回落和合法 AnyTLS 转发，并检查自签证书信任行为。
 
 ## 部署检查
+
+UDP 逐包检查测试覆盖 IPv4/IPv6 私有及保留地址、IPv4 映射地址、混合 DNS 应答及会话后续目标变化。与 Docker 客户端的真实 UDP 往返、上游 HTTP CONNECT 及证书验证联调命令见[客户端测试](../client-docker/README.md#测试)。
+
+拥塞控制测试覆盖 TCP / UDP socket 区分、system 模式、权限及算法不可用、回查不一致、原生 IPv4/IPv6 socket 和监听继承。内核缺少支持时默认跳过对应原生用例，可运行 `GOMAXPROCS=2 python3 tests/check_fallback.py --source /tmp/sing-box-tests --require-bbr`，要求 bbr 可选择并使缺少支持的验收失败。测试不据算法名称判断 BBR 版本，v3 实现由宿主机内核来源确认。
 
 部署时检查正常客户端连接、错误密码及证书拒绝、目标域名解析、IPv4/IPv6、证书续期和停止重启。客户端侧 HTTP 代理连接的检查方法见对应客户端模块。
 

@@ -1,0 +1,124 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const http = require('node:http');
+const net = require('node:net');
+const { spawn } = require('node:child_process');
+const { EventEmitter } = require('node:events');
+const { instanceKey, makeCore } = require('./model.cjs');
+const { atomicJSON } = require('./store.cjs');
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+class Core extends EventEmitter {
+  constructor({ directory, resources, log, spawnProcess = spawn }) {
+    super(); Object.assign(this, { directory, resources, log, spawnProcess });
+    this.key = instanceKey(fs.realpathSync(directory));
+    const user = typeof process.getuid === 'function' ? process.getuid() : require('node:crypto').createHash('sha256').update(os.userInfo().username).digest('hex').slice(0, 12);
+    const socketDir = path.join(os.tmpdir(), `hmflow-${user}`);
+    if (process.platform !== 'win32') { fs.mkdirSync(socketDir, { recursive: true, mode: 0o700 }); fs.chmodSync(socketDir, 0o700); }
+    this.endpoint = process.platform === 'win32' ? `\\\\.\\pipe\\hmflow-${user}-${this.key}` : path.join(socketDir, `${this.key}.sock`);
+    this.binary = path.join(resources, 'core', process.platform === 'win32' ? 'mihomo.exe' : 'mihomo');
+    this.running = false; this.child = null; this.stderr = '';
+  }
+  request(method, route, data, timeout = 12000) {
+    return new Promise((resolve, reject) => {
+      const body = data === undefined ? undefined : JSON.stringify(data);
+      const req = http.request({ socketPath: this.endpoint, path: route, method,
+        headers: body ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } : {} }, res => {
+        let text = ''; res.setEncoding('utf8');
+        res.on('data', part => { text += part; if (text.length > 4 * 1024 * 1024) req.destroy(new Error('核心响应过大')); });
+        res.on('end', () => { if (res.statusCode >= 400) return reject(new Error(`核心接口失败：HTTP ${res.statusCode}`));
+          try { resolve(text ? JSON.parse(text) : null); } catch { reject(new Error('核心响应格式错误')); } });
+      });
+      req.setTimeout(timeout, () => req.destroy(new Error('核心请求超时'))); req.on('error', reject); req.end(body);
+    });
+  }
+  writeConfig(config) {
+    const file = path.join(this.directory, 'runtime', 'mihomo.json');
+    atomicJSON(file, makeCore(config, this.endpoint, path.join(this.directory, 'rules')));
+    return file;
+  }
+  async start(config) {
+    if (this.child) throw new Error('核心已经运行');
+    if (!fs.existsSync(this.binary)) throw new Error('缺少对应平台的 mihomo 核心，请使用完整 ZIP');
+    await availablePort(config.port, config.allowLAN);
+    if (process.platform !== 'win32' && fs.existsSync(this.endpoint)) {
+      if (!fs.lstatSync(this.endpoint).isSocket()) throw new Error('核心 IPC 路径被其他文件占用');
+      const active = await new Promise((resolve, reject) => {
+        const socket = net.connect(this.endpoint);
+        socket.setTimeout(500, () => { socket.destroy(); reject(new Error('核心 IPC 状态检查超时')); });
+        socket.once('connect', () => { socket.destroy(); resolve(true); });
+        socket.once('error', err => ['ECONNREFUSED', 'ENOENT'].includes(err.code) ? resolve(false) : reject(err));
+      });
+      if (active) throw new Error('该目录仍有核心进程运行，请稍后重试');
+      try { fs.unlinkSync(this.endpoint); } catch (err) { if (err.code !== 'ENOENT') throw err; }
+    }
+    const file = this.writeConfig(config);
+    await new Promise((resolve, reject) => {
+      const check = this.spawnProcess(this.binary, ['-t', '-d', this.directory, '-f', file], { windowsHide: true, stdio: 'ignore', env: coreEnvironment() });
+      const timer = setTimeout(() => { check.kill(); reject(new Error('核心配置检查超时')); }, 30000);
+      check.once('error', err => { clearTimeout(timer); reject(err); });
+      check.once('exit', code => { clearTimeout(timer); code === 0 ? resolve() : reject(new Error('核心配置检查失败，请检查线路、证书或规则文件')); });
+    });
+    const child = this.spawnProcess(this.binary, ['-d', this.directory, '-f', file], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...coreEnvironment(), HMFLOW_PARENT_WATCH: '1' } });
+    child.stdin.on('error', () => {});
+    this.child = child;
+    child.on('error', err => this.log('error', `核心进程错误：${err.code || '启动失败'}`));
+    const logBuffer = stream => {
+      let buffer = '';
+      stream.on('data', part => { buffer += part.toString(); const lines = buffer.split(/\r?\n/); buffer = lines.pop(); for (const line of lines) this.log('core', line); if (buffer.length > 65536) buffer = buffer.slice(-65536); });
+    };
+    logBuffer(child.stdout); logBuffer(child.stderr);
+    child.once('exit', (code, signal) => {
+      if (this.child === child) { this.child = null; this.running = false; this.emit('exit', { code, signal, deliberate: this.stopping }); }
+    });
+    try {
+      for (let attempt = 0; attempt < 80; attempt++) {
+        if (this.child !== child) throw new Error('核心启动失败，请检查端口占用及日志');
+        try { await this.request('GET', '/version', undefined, 500); this.running = true; this.currentPort = config.port; return; } catch {}
+        await delay(100);
+      }
+      throw new Error('核心启动超时');
+    } catch (err) { await this.stop(); throw err; }
+  }
+  async stop() {
+    const child = this.child; if (!child) return;
+    this.stopping = true;
+    await new Promise(resolve => {
+      const timer = setTimeout(() => { child.kill('SIGKILL'); }, 5000);
+      child.once('exit', () => { clearTimeout(timer); resolve(); });
+      child.kill();
+    });
+    this.running = false;
+    this.stopping = false;
+  }
+  async reload(config) {
+    if (config.port !== this.currentPort) await availablePort(config.port, config.allowLAN);
+    await this.request('PUT', '/configs?force=true', { path: this.writeConfig(config) }, 30000);
+    this.currentPort = config.port;
+  }
+  async select(id) { await this.request('PUT', '/proxies/FLOW', { name: id }); }
+  async latency(id) {
+    const result = await this.request('GET', `/proxies/${encodeURIComponent(id)}/delay?timeout=8000&url=${encodeURIComponent('https://www.gstatic.com/generate_204')}`, undefined, 10000);
+    return result.delay;
+  }
+}
+function coreEnvironment() {
+  const env = { ...process.env };
+  for (const k of Object.keys(env)) if (/^(https?|all|no)_proxy$/i.test(k) || /^(CLASH_|MIHOMO_|HMFLOW_PARENT_WATCH$)/i.test(k)) delete env[k];
+  return env;
+}
+async function availablePort(port, allowLAN) {
+  await new Promise((resolve, reject) => {
+    const probe = net.connect({ port, host: '127.0.0.1' });
+    probe.setTimeout(500, () => { probe.destroy(); reject(new Error(`端口 ${port} 的本机连通性检查超时`)); });
+    probe.once('connect', () => { probe.destroy(); reject(new Error(`无法监听端口 ${port}：端口已被其他实例或程序占用`)); });
+    probe.once('error', err => err.code === 'ECONNREFUSED' ? resolve() : reject(new Error(`无法检查端口 ${port}：${err.code}`)));
+  });
+  return new Promise((resolve, reject) => {
+    const listener = net.createServer();
+    listener.once('error', err => reject(new Error(`无法监听端口 ${port}：${err.code === 'EADDRINUSE' ? '端口已被其他实例或程序占用' : err.code}`)));
+    listener.listen({ port, host: allowLAN ? '0.0.0.0' : '127.0.0.1', exclusive: true }, () => listener.close(resolve));
+  });
+}
+module.exports = { Core, coreEnvironment, availablePort };

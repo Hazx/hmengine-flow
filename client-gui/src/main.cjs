@@ -1,0 +1,180 @@
+'use strict';
+const { app, BrowserWindow, Tray, Menu, ipcMain, dialog, nativeImage, net, session } = require('electron');
+const fs = require('node:fs');
+const path = require('node:path');
+const { randomUUID, X509Certificate } = require('node:crypto');
+const { Store, portableRoot } = require('./store.cjs');
+const { validate } = require('./model.cjs');
+const { Core } = require('./core.cjs');
+const { Rules } = require('./rules.cjs');
+const { SystemProxy } = require('./system-proxy.cjs');
+const { Autostart } = require('./autostart.cjs');
+let store, root, resources;
+try {
+  root = fs.realpathSync(portableRoot(process.execPath, process.platform));
+  if (process.platform === 'darwin' && root.includes('/AppTranslocation/')) throw new Error('请将 ZIP 解压后的完整目录移动到固定可写位置，再启动 .app');
+  resources = process.resourcesPath;
+  store = new Store(path.join(root, 'data'));
+  for (const folder of ['electron', 'session', 'logs', 'runtime', 'rules']) fs.mkdirSync(path.join(store.directory, folder), { recursive: true, mode: 0o700 });
+  app.setPath('userData', path.join(store.directory, 'electron'));
+  app.setPath('sessionData', path.join(store.directory, 'session'));
+  app.setPath('crashDumps', path.join(store.directory, 'runtime'));
+  app.setAppLogsPath(path.join(store.directory, 'logs'));
+} catch (err) { dialog.showErrorBox('无法启动 HMengine-Flow', err.message); app.exit(1); }
+if (!app.requestSingleInstanceLock()) app.exit(0);
+let win, tray, core, rules, system, startup, quitting = false, queue = Promise.resolve();
+const logs = [];
+function redact(text) {
+  let result = String(text).replace(/(password|authorization|hmflow-root-pem)\s*[:=]\s*[^,\s]+/gi, '$1=[隐藏]');
+  if (store) for (const secret of [store.config.localPassword, ...store.config.lines.flatMap(l => [l.password, l.upstream.password])].filter(Boolean)) result = result.split(secret).join('[隐藏]');
+  return result.slice(0, 8192);
+}
+function log(level, message) {
+  if (store && ((level === 'info' && store.config.logLevel !== 'info') || (level === 'warn' && store.config.logLevel === 'error'))) return;
+  const entry = `${new Date().toISOString()} [${level}] ${redact(message)}`; logs.push(entry); if (logs.length > 500) logs.shift();
+  if (store) {
+    const file = path.join(store.directory, 'logs', 'client.log');
+    try { if (fs.existsSync(file) && fs.statSync(file).size > 2 * 1024 * 1024) fs.renameSync(file, file + '.1'); fs.appendFileSync(file, entry + '\n', { mode: 0o600 }); } catch {}
+  }
+  if (win && !win.isDestroyed()) win.webContents.send('flow:log', entry);
+}
+function serialize(task) { const pending = queue.then(task); queue = pending.catch(() => {}); return pending; }
+function state() { return { config: store.config, running: core.running, rules: rules.status(), directory: root, logs, version: '1.0-r0' }; }
+function notify() { refreshTray(); if (win && !win.isDestroyed()) win.webContents.send('flow:state', state()); }
+function showWindow() { if (win) { win.show(); if (win.isMinimized()) win.restore(); win.focus(); } }
+async function start() { if (!core.running) { await core.start(store.config); log('info', '线路核心已启动'); } }
+async function stop() { await system.disable(); await core.stop(); store.save({ ...store.config, systemProxy: 'off' }); notify(); }
+async function setMode(mode) {
+  if (!['off', 'rule', 'global'].includes(mode)) throw new Error('代理模式无效');
+  const old = store.config; const next = validate({ ...old, systemProxy: mode, routingMode: mode === 'off' ? old.routingMode : mode });
+  if (mode === 'off') { await system.disable(); store.save(next); }
+  else {
+    const wasRunning = core.running;
+    if (!wasRunning) await core.start(next); else await core.reload(next);
+    try { await system.enable(next.port, next.rules.bypassLAN); store.save(next); }
+    catch (err) { try { if (wasRunning) await core.reload(old); else await core.stop(); } catch {} throw err; }
+  }
+  notify();
+}
+async function saveConfig(raw) {
+  const previous = store.config; const next = validate(raw);
+  const wasRunning = core.running;
+  const changedStartup = next.autostart !== await startup.enabled();
+  try {
+    if (core.running) await core.reload(next);
+    if (next.systemProxy === 'off') await system.disable();
+    else { if (!core.running) await core.start(next); await system.enable(next.port, next.rules.bypassLAN); }
+    if (changedStartup) await startup.set(next.autostart);
+    store.save(next); notify(); return state();
+  } catch (err) {
+    if (core.running) try { await core.reload(previous); } catch {}
+    try {
+      if (previous.systemProxy === 'off') await system.disable();
+      else if (core.running) await system.enable(previous.port, previous.rules.bypassLAN);
+    } catch (rollbackError) { log('error', `系统代理恢复失败：${rollbackError.message}`); }
+    if (!wasRunning && core.running) try { await core.stop(); } catch {}
+    if (changedStartup) try { await startup.set(previous.autostart); } catch {}
+    throw err;
+  }
+}
+async function select(id) {
+  if (!store.config.lines.some(l => l.id === id)) throw new Error('线路不存在');
+  if (core.running) await core.select(id);
+  store.save({ ...store.config, selected: id }); notify(); return state();
+}
+function action(task) { serialize(task).catch(err => { log('error', err.message); dialog.showErrorBox('操作失败', redact(err.message)); notify(); }); }
+function refreshTray() {
+  if (!tray) return;
+  const c = store.config;
+  tray.setToolTip(`HMengine-Flow · ${c.lines.find(l => l.id === c.selected)?.name || '未选择线路'} · ${c.port}`);
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: '打开主窗口', click: showWindow },
+    { label: '切换线路', submenu: c.lines.length ? c.lines.map(l => ({ label: l.name, type: 'radio', checked: l.id === c.selected, click: () => action(() => select(l.id)) })) : [{ label: '请先添加线路', enabled: false }] },
+    { label: '系统代理', submenu: [['off','关闭'],['rule','规则模式'],['global','全局模式']].map(([mode,label]) => ({ label, type:'radio', checked: c.systemProxy === mode, click: () => action(() => setMode(mode)) })) },
+    { label: '开机启动', type: 'checkbox', checked: c.autostart, click: () => action(() => saveConfig({ ...store.config, autostart: !store.config.autostart })) },
+    { label: '允许其他设备连入', type: 'checkbox', checked: c.allowLAN, click: () => action(() => saveConfig({ ...store.config, allowLAN: !store.config.allowLAN })) },
+    { type: 'separator' }, { label: '退出', click: () => app.quit() }
+  ]));
+}
+async function download(url) {
+  if (!core.running) throw new Error('请先启动一条线路，再更新规则');
+  const downloader = session.fromPartition(`rules-${core.key}`);
+  await downloader.setProxy({ proxyRules: `http=127.0.0.1:${store.config.port};https=127.0.0.1:${store.config.port}`, proxyBypassRules: '<-loopback>' });
+  return new Promise((resolve, reject) => {
+    const req = net.request({ url, session: downloader }); let settled = false;
+    const done = (error, text) => { if (settled) return; settled = true; clearTimeout(timer); error ? reject(error) : resolve(text); };
+    const timer = setTimeout(() => { req.abort(); done(new Error('规则下载超时')); }, 30000);
+    req.on('login', (_auth, callback) => callback(store.config.localUsername, store.config.localPassword));
+    req.on('redirect', (_status, _method, target) => { if (!target.startsWith('https://')) { req.abort(); done(new Error('规则更新拒绝非 HTTPS 重定向')); } });
+    req.on('response', res => {
+      if (res.statusCode !== 200) { req.abort(); return done(new Error(`规则下载失败：HTTP ${res.statusCode}`)); }
+      const chunks = []; let bytes = 0;
+      res.on('data', b => { bytes += b.length; if (bytes > 16 * 1024 * 1024) { req.abort(); done(new Error('规则下载超过大小限制')); } else chunks.push(b); });
+      res.on('error', () => done(new Error('规则下载中断')));
+      res.on('end', () => done(null, Buffer.concat(chunks).toString('utf8')));
+    });
+    req.on('error', () => done(new Error('规则下载失败，请检查当前线路'))); req.end();
+  });
+}
+async function updateRules() { const result = await rules.update(async () => { if (core.running) await core.reload(store.config); }); log('info', '规则更新完成'); notify(); return result; }
+function bindIPC() {
+  const handlers = {
+    state: () => state(), save: value => saveConfig(value), start: async () => { await start(); notify(); return state(); },
+    stop: async () => { await stop(); return state(); }, select,
+    mode: async mode => { await setMode(mode); return state(); },
+    latency: async id => { if (!store.config.lines.some(l => l.id === id)) throw new Error('线路不存在'); await start(); return core.latency(id); },
+    updateRules,
+    importCertificate: async () => {
+      const choice = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'PEM 证书', extensions: ['pem','crt','cer'] }] });
+      if (choice.canceled) return null;
+      const file = choice.filePaths[0]; if (fs.statSync(file).size > 131072) throw new Error('证书文件过大');
+      const pem = fs.readFileSync(file, 'utf8'); const cert = new X509Certificate(pem);
+      return { pem, subject: cert.subject, serverName: cert.subjectAltName?.match(/(?:^|, )DNS:([a-zA-Z0-9.-]+)/)?.[1] || '', pin: require('node:crypto').createHash('sha256').update(cert.publicKey.export({ type:'spki', format:'der' })).digest('base64') };
+    }, newID: () => randomUUID()
+  };
+  for (const [name, handler] of Object.entries(handlers)) ipcMain.handle(`flow:${name}`, async (event, value) => {
+    if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) throw new Error('不允许的调用来源');
+    try { return { ok: true, value: await serialize(() => handler(value)) }; }
+    catch (err) { log('error', err.message); return { ok: false, error: redact(err.message) }; }
+  });
+}
+app.on('second-instance', showWindow);
+app.on('activate', showWindow);
+app.on('window-all-closed', () => {});
+app.on('before-quit', event => {
+  if (quitting) return; event.preventDefault();
+  action(async () => { await system.disable(); await core.stop(); quitting = true; tray?.destroy(); app.quit(); });
+});
+app.whenReady().then(async () => {
+  core = new Core({ directory: store.directory, resources, log });
+  system = new SystemProxy(store.directory, core.key);
+  startup = new Autostart(core.key, process.execPath);
+  rules = new Rules(path.join(store.directory, 'rules'), path.join(resources, 'rules'), download); rules.init();
+  try { await system.recover(); } catch (err) { log('error', `系统代理恢复失败：${err.message}`); }
+  store.save({ ...store.config, autostart: await startup.enabled() });
+  const iconPath = path.join(__dirname, '..', 'assets', 'icon.png');
+  win = new BrowserWindow({ width: 1120, height: 800, minWidth: 900, minHeight: 650, title: 'HMengine-Flow', icon: iconPath,
+    show: !process.argv.includes('--background'), backgroundColor: '#f5f7fa',
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true } });
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', event => event.preventDefault());
+  win.webContents.session.setPermissionRequestHandler((_wc, _perm, callback) => callback(false));
+  win.on('close', event => { if (!quitting) { event.preventDefault(); win.hide(); } });
+  tray = new Tray(nativeImage.createFromPath(iconPath).resize({ width: 20, height: 20 }));
+  tray.on('double-click', showWindow); tray.on('click', showWindow);
+  bindIPC(); refreshTray(); await win.loadFile(path.join(__dirname, 'index.html'));
+  core.on('exit', ({ deliberate }) => {
+    if (deliberate) return;
+    action(async () => { await system.disable(); if (store.config.systemProxy !== 'off') store.save({ ...store.config, systemProxy: 'off' }); notify(); });
+  });
+  if (store.config.connectOnLaunch && store.config.selected) {
+    try { await start(); if (store.config.systemProxy !== 'off') await system.enable(store.config.port, store.config.rules.bypassLAN); } catch (err) { log('error', err.message); showWindow(); }
+  } else if (store.config.systemProxy !== 'off') store.save({ ...store.config, systemProxy: 'off' });
+  notify();
+  const scheduledUpdate = () => {
+    if (!store.config.rules.autoUpdate || !core.running || rules.busy) return;
+    const last = Date.parse(rules.status().updatedAt || '') || 0;
+    if (Date.now() - last >= store.config.rules.updateHours * 3600000) serialize(updateRules).catch(err => { log('error', err.message); notify(); });
+  };
+  setTimeout(scheduledUpdate, 3000).unref(); setInterval(scheduledUpdate, 3600000).unref();
+}).catch(err => { dialog.showErrorBox('启动失败', redact(err.message)); quitting = true; app.exit(1); });
