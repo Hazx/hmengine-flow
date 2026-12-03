@@ -51,17 +51,13 @@
 默认模式只需准备可写的证书目录和密码文件。第一次启动会生成证书、私钥及实例身份，后续启动复用已有文件。
 
 ```shell
-install -d -m 700 /path/to/certs
-umask 077
-printf '%s' '你的密码' > /path/to/password
-
+install -d -m 700 /path/to/hmengine-flow/certs
 docker run -d \
     --name hmengine-flow-server \
     --restart unless-stopped \
     -p 8443:8443/tcp \
     -v /path/to/hmengine-flow/certs:/flow_server/certs \
-    -v /path/to/hmengine-flow/password:/run/secrets/flow-password:ro \
-    -e FLOW_PASSWORD_FILE=/run/secrets/flow-password \
+    -e FLOW_PASSWORD=你的密码 \
     -e TZ=Asia/Shanghai \
     hazx/hmengine-flow:server-1.0-r0
 ```
