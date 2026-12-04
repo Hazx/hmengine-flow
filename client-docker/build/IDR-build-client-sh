@@ -21,6 +21,16 @@ gofmt -w option/inbound.go option/outbound.go common/dialer/default.go common/li
 ## 仅获取启用功能涉及的包，避免下载未启用协议的大型可选模块。
 go list -mod=readonly -deps ./cmd/sing-box >/dev/null
 go mod verify
+## HTTP 入口使用锁定模块的独立源码副本，不修改已校验的模块缓存。
+[[ $(go list -mod=readonly -m -f '{{.Version}}' github.com/sagernet/sing) == "$sing_version" ]] || { echo "[ERROR] sing HTTP 依赖版本与锁定值不一致。" >&2; exit 1; }
+sing_dir=$(go list -mod=readonly -m -f '{{.Dir}}' github.com/sagernet/sing)
+mkdir -p common/hmflowhttp
+for source_file in "$sing_dir/protocol/http/"*.go; do
+    [[ $source_file == *_test.go ]] || cp -- "$source_file" common/hmflowhttp/
+done
+git apply --check "$script_dir/patches/http-lifecycle.patch"
+git apply "$script_dir/patches/http-lifecycle.patch"
+gofmt -w common/hmflowhttp/ protocol/http/inbound.go
 ## 不启用 QUIC、TUN 扩展或管理 API 的附加标签。
 go build -mod=readonly -p "${BUILD_JOBS:-2}" -trimpath -buildvcs=false \
     -ldflags "-s -w -buildid= -checklinkname=0 -X github.com/sagernet/sing-box/constant.Version=${sing_box_version}" \
@@ -33,6 +43,8 @@ sing-box ${sing_box_version}
 Source: https://github.com/SagerNet/sing-box/tree/${sing_box_commit}
 License: GNU GPL v3 or later, with upstream additional naming terms; see sing-box.LICENSE.
 HMengine-Flow applies the tcp-congestion patch and adds common/hmflowtcp for per-socket TCP congestion selection and readback.
+The Docker client's HTTP inbound uses a modified copy of github.com/sagernet/sing ${sing_version}/protocol/http in common/hmflowhttp, with the http-lifecycle patch for HTTP connection completion.
+HTTP source: https://github.com/SagerNet/sing/tree/${sing_version##*-}/protocol/http
 Corresponding patch, additional source, build scripts and flow-check source are supplied in this project's client-docker/build directory.
 Go ${go_version}: https://go.dev/dl/
 EOF
@@ -52,5 +64,5 @@ done < /out/licenses/modules.txt
 cut -d '|' -f 1,2 /out/licenses/modules.txt > /out/licenses/modules.tmp
 mv /out/licenses/modules.tmp /out/licenses/modules.txt
 cat > /out/components.json <<EOF
-{"project":"HMengine-Flow","version":"1.0-r1","sing_box":"${sing_box_version}","sing_box_commit":"${sing_box_commit}","patches":["tcp-congestion"],"go":"${go_version}","base":"ubuntu:resolute-20261123"}
+{"project":"HMengine-Flow","version":"1.0-r2","sing_box":"${sing_box_version}","sing_box_commit":"${sing_box_commit}","sing":"${sing_version}","patches":["tcp-congestion","http-lifecycle"],"go":"${go_version}","base":"ubuntu:resolute-20261123"}
 EOF

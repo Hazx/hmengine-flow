@@ -4,11 +4,14 @@
 依赖 Git、Go、Bash、jq；仅编译临时测试程序，不构建 Docker 镜像。
 """
 import argparse
+import json
 import os
 from pathlib import Path
 import shutil
+import re
 import subprocess
 import tempfile
+import zipfile
 
 CLIENT = Path(__file__).resolve().parents[1]
 SERVER = CLIENT.parent / "server-docker"
@@ -61,7 +64,25 @@ with tempfile.TemporaryDirectory(prefix="hmflow-client-tests-") as directory:
     if args.portable_udp:
         env["HM_FLOW_PORTABLE_UDP"] = "1"
         print("测试使用普通 UDP 读取模式，不验证 Linux 优化读取路径。", flush=True)
+    module = json.loads(subprocess.check_output(["go", "mod", "download", "-json", "github.com/sagernet/sing"], cwd=target, env=env, text=True))
+    expected = re.search(r"^sing_version=(\S+)$", (CLIENT / "build/IDR-buildvar-sh").read_text(), re.M).group(1)
+    if module["Version"] != expected:
+        raise SystemExit("sing HTTP 依赖版本与锁定值不一致。")
+    # 校验要复制的源码与 Go 校验过的模块归档一致，不修改共享模块缓存。
+    with zipfile.ZipFile(module["Zip"]) as archive:
+        for filename in (Path(module["Dir"]) / "protocol/http").glob("*.go"):
+            if filename.name.endswith("_test.go"):
+                continue
+            archived = f'{module["Path"]}@{module["Version"]}/protocol/http/{filename.name}'
+            if filename.read_bytes() != archive.read(archived):
+                raise SystemExit("HTTP 源码与模块归档不一致。")
+    http_source = target / "common/hmflowhttp"
+    shutil.copytree(Path(module["Dir"]) / "protocol/http", http_source, ignore=shutil.ignore_patterns("*_test.go"))
+    http_patch = CLIENT / "build/patches/http-lifecycle.patch"
+    subprocess.run(["git", "apply", "--check", str(http_patch)], cwd=target, check=True)
+    subprocess.run(["git", "apply", str(http_patch)], cwd=target, check=True)
+    shutil.copyfile(CLIENT / "tests/go/http_lifecycle_test.go", http_source / "hmengine_test.go")
     subprocess.run(["go", "test", "-p=2", "-mod=readonly", "-count=1", "-timeout=120s", "-v", "-run", args.run,
                     "./common/hmflowtcp", "./common/dialer", "./common/listener",
-                    "./internal/hmflowcheck", "./internal/hmflowfallback", "./protocol/anytls"],
+                    "./common/hmflowhttp", "./internal/hmflowcheck", "./internal/hmflowfallback", "./protocol/anytls"],
                    cwd=target, env=env, check=True)

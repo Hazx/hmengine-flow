@@ -1,0 +1,143 @@
+--- a/protocol/http/inbound.go
++++ b/protocol/http/inbound.go
+@@ -6,6 +6,7 @@
+ 
+ 	"github.com/sagernet/sing-box/adapter"
+ 	"github.com/sagernet/sing-box/adapter/inbound"
++	"github.com/sagernet/sing-box/common/hmflowhttp"
+ 	"github.com/sagernet/sing-box/common/listener"
+ 	"github.com/sagernet/sing-box/common/tls"
+ 	"github.com/sagernet/sing-box/common/uot"
+@@ -16,7 +17,6 @@
+ 	"github.com/sagernet/sing/common/auth"
+ 	E "github.com/sagernet/sing/common/exceptions"
+ 	N "github.com/sagernet/sing/common/network"
+-	"github.com/sagernet/sing/protocol/http"
+ )
+ 
+ func RegisterInbound(registry *inbound.Registry) {
+--- a/common/hmflowhttp/handshake.go
++++ b/common/hmflowhttp/handshake.go
+@@ -29,15 +29,29 @@
+ 	source M.Socksaddr,
+ 	onClose N.CloseHandlerFunc,
+ ) error {
++	completed := false
++	closeNormally := func() error {
++		if err := conn.Close(); err != nil {
++			return err
++		}
++		if onClose != nil {
++			onClose(nil)
++		}
++		return nil
++	}
+ 	for {
+ 		request, err := reader.ReadRequest()
+ 		if err != nil {
++			if completed && err == io.EOF && reader.cleanEOF {
++				return closeNormally()
++			}
+ 			if errors.Is(err, errHeaderTooLarge) {
+ 				_, writeErr := io.WriteString(conn, "HTTP/1.1 431 Request Header Fields Too Large\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\n431 Request Header Fields Too Large")
+ 				return E.Errors(err, writeErr)
+ 			}
+ 			return E.Cause(err, "read http request")
+ 		}
++		completed = false
+ 		if authenticator != nil {
+ 			username, password, authOk := ParseBasicAuth(request.Header.Get("Proxy-Authorization"))
+ 			authOk = authOk && authenticator.Verify(username, password)
+@@ -130,9 +144,13 @@
+ 			}
+ 			return bufio.CopyConn(ctx, conn, serverConn)
+ 		} else {
+-			err = handleHTTPConnection(ctx, handler, conn, request, source)
++			keepAlive, err := handleHTTPConnection(ctx, handler, conn, request, source)
+ 			if err != nil {
+ 				return err
++			}
++			completed = true
++			if !keepAlive {
++				return closeNormally()
+ 			}
+ 		}
+ 	}
+@@ -143,7 +161,7 @@
+ 	handler N.TCPConnectionHandlerEx,
+ 	conn net.Conn,
+ 	request *http.Request, source M.Socksaddr,
+-) error {
++) (bool, error) {
+ 	keepAlive := request.ProtoAtLeast(1, 1) && strings.TrimSpace(strings.ToLower(request.Header.Get("Proxy-Connection"))) == "keep-alive"
+ 	request.RequestURI = ""
+ 
+@@ -157,7 +175,7 @@
+ 	}
+ 
+ 	if request.URL.Scheme == "" || request.URL.Host == "" {
+-		return responseWith(request, http.StatusBadRequest).Write(conn)
++		return false, responseWith(request, http.StatusBadRequest, "Connection", "close").Write(conn)
+ 	}
+ 
+ 	var body *requestBody
+@@ -186,7 +204,7 @@
+ 	response, err := httpClient.Do(request.WithContext(requestCtx))
+ 	if err != nil {
+ 		cancel()
+-		return E.Errors(innerErr.Load(), err, responseWith(request, http.StatusBadGateway).Write(conn))
++		return false, E.Errors(innerErr.Load(), err, responseWith(request, http.StatusBadGateway).Write(conn))
+ 	}
+ 
+ 	removeHopByHopHeaders(response.Header)
+@@ -209,7 +227,7 @@
+ 	err = response.Write(conn)
+ 	if err != nil {
+ 		cancel()
+-		return E.Errors(innerErr.Load(), err)
++		return false, E.Errors(innerErr.Load(), err)
+ 	}
+ 
+ 	cancel()
+@@ -217,14 +235,11 @@
+ 		var drained bool
+ 		drained, err = body.discard()
+ 		if err != nil {
+-			return E.Cause(err, "http: discard request body")
++			return false, E.Cause(err, "http: discard request body")
+ 		}
+ 		keepAlive = drained
+ 	}
+-	if !keepAlive {
+-		return conn.Close()
+-	}
+-	return nil
++	return keepAlive, nil
+ }
+ 
+ const maxDiscardRequestBody = 256 << 10
+--- a/common/hmflowhttp/reader.go
++++ b/common/hmflowhttp/reader.go
+@@ -12,7 +12,8 @@
+ 
+ type Reader struct {
+ 	*std_bufio.Reader
+-	limiter *readLimiter
++	limiter  *readLimiter
++	cleanEOF bool // No byte of a new request was received.
+ }
+ 
+ func NewReader(upstream io.Reader) *Reader {
+@@ -25,6 +26,12 @@
+ 
+ func (r *Reader) ReadRequest() (*http.Request, error) {
+ 	r.limiter.remaining = http.DefaultMaxHeaderBytes
++	r.cleanEOF = false
++	if _, err := r.Reader.Peek(1); err != nil {
++		r.cleanEOF = err == io.EOF
++		r.limiter.remaining = -1
++		return nil, err
++	}
+ 	request, err := ReadRequest(r.Reader)
+ 	r.limiter.remaining = -1
+ 	return request, err

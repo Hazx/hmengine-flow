@@ -10,11 +10,12 @@
 
 对应镜像及版本：
 
-- 客户端：`hazx/hmengine-flow:client-1.0-r1`
+- 客户端：`hazx/hmengine-flow:client-1.0-r2`
 
 # 组件版本
 
-- sing-box：`1.14.7`，源码提交 `36c518d82febfc36a2ce65ab5557ab14948e9afa`，附加 HMengine-Flow TCP 拥塞控制补丁
+- sing-box：`1.14.7`，源码提交 `36c518d82febfc36a2ce65ab5557ab14948e9afa`，附加 HMengine-Flow TCP 拥塞控制及 HTTP 连接生命周期补丁
+- HTTP 协议源码：sing `v0.9.7-0.20261130041537-fdbcdfd4788f`，在独立副本中修正普通 HTTP 请求完成后的连接收尾
 - Go 编译工具链：`1.27.4`，官方 Linux 发行包按 SHA-256 校验
 - 编译环境和最终运行环境基础镜像：`ubuntu:resolute-20261123`
 - APT 源：清华大学镜像站，amd64 使用 `ubuntu`，arm64 使用 `ubuntu-ports`
@@ -57,7 +58,7 @@ docker run -d \
     -e FLOW_TLS_SERVER_NAME=证书中的server_name \
     -e FLOW_TLS_CERT_FILE=/flow_client/certs/server.pem \
     -e FLOW_LISTEN=127.0.0.1 \
-    hazx/hmengine-flow:client-1.0-r1
+    hazx/hmengine-flow:client-1.0-r2
 ```
 
 示例使用 Linux host 网络，无需设置 `-p`，应用可直接访问协商出的 UDP 中继端口。`FLOW_LISTEN=127.0.0.1` 仅允许宿主机本地访问；局域网访问时改为 `0.0.0.0` 或指定网卡地址，并配置本地认证和防火墙规则。
@@ -79,6 +80,8 @@ curl --proxy socks5h://127.0.0.1:2080 https://example.com/
 ```
 
 `socks5h` 将目标域名交给代理处理；HTTP 代理同样将目标域名交给服务端解析。应用若自行解析域名，其 DNS 行为由应用决定。
+
+普通 HTTP 请求完成后，短连接正常释放；长连接可继续复用，调用端正常断开时结束该连接。半截请求、认证失败及转发失败仍记录错误。
 
 启用本地认证时，在容器参数中增加 `-e FLOW_LOCAL_USERNAME=local -e FLOW_LOCAL_PASSWORD=你的本地代理密码`，两个入口同时生效。例如 `curl --proxy-user 'local:你的本地代理密码' --proxy http://127.0.0.1:2079 https://example.com/`。
 
@@ -253,7 +256,7 @@ bash build.sh
 bash build.sh 8
 ```
 
-构建完成后将输出至 `output/` 目录，文件名为 `hmengine-flow-client-1.0-r1-<架构>.tar.gz`。成品镜像保留在本地 Docker 引擎。
+构建完成后将输出至 `output/` 目录，文件名为 `hmengine-flow-client-1.0-r2-<架构>.tar.gz`。成品镜像保留在本地 Docker 引擎。
 
 ## 构建代理
 
@@ -273,7 +276,9 @@ bash build.sh 8
 
 ## 编译参数
 
-内核从固定 tag 获取源码，验证对应 Git 提交，检查并应用 `build/patches/tcp-congestion.patch`，再加入 `build/src/hmflowtcp/` 中的拥塞控制及回查源码。Go 官方工具链包验证固定 SHA-256，模块使用 `GOPROXY=https://proxy.golang.org,direct` 和 `GOSUMDB=sum.golang.org`，不使用 `latest` 获取内核或工具链。构建节点不需要具备 BBR 支持，运行节点需要满足所选算法的要求。
+内核从固定 tag 获取源码，验证对应 Git 提交，检查并应用 `build/patches/tcp-congestion.patch`，再加入 `build/src/hmflowtcp/` 中的拥塞控制及回查源码。HTTP 入口从已校验的锁定 sing 模块复制协议源码至 `common/hmflowhttp/`，应用 `build/patches/http-lifecycle.patch` 后使用该副本；不修改 Go 模块缓存，也不替换其他入口的协议实现。
+
+Go 官方工具链包验证固定 SHA-256，模块使用 `GOPROXY=https://proxy.golang.org,direct` 和 `GOSUMDB=sum.golang.org`，不使用 `latest` 获取内核或工具链。构建节点不需要具备 BBR 支持，运行节点需要满足所选算法的要求。
 
 以下为镜像内的核心编译参数，不附加 QUIC、TUN 或管理 API 构建标签：
 
@@ -300,9 +305,9 @@ go build -mod=readonly -p "${BUILD_JOBS:-2}" -trimpath -buildvcs=false \
 构建后检查实际体积和文件：
 
 ```shell
-docker image inspect hazx/hmengine-flow:client-1.0-r1 --format '{{.Size}}'
-docker history hazx/hmengine-flow:client-1.0-r1
-docker run --rm --entrypoint bash hazx/hmengine-flow:client-1.0-r1 -c \
+docker image inspect hazx/hmengine-flow:client-1.0-r2 --format '{{.Size}}'
+docker history hazx/hmengine-flow:client-1.0-r2
+docker run --rm --entrypoint bash hazx/hmengine-flow:client-1.0-r2 -c \
     'du -sh /flow_client /var/lib/apt/lists /var/cache/apt/archives; command -v go git gcc || true'
 ```
 
@@ -334,6 +339,8 @@ GOMAXPROCS=2 python3 tests/check_client.py --source /tmp/sing-box-tests
 ```
 
 脚本在临时副本应用服务端补丁，检查真实 HTTP、HTTPS CONNECT、SOCKS5、本地认证、证书及公钥信任、TCP DNS、上游 CONNECT 无认证和 Basic 认证、UDP 往返及后续目标限制。UDP 目标经测试路由映射至本地回显服务，不依赖外部 UDP 服务。脚本不修改传入源码、不构建 Docker 镜像。
+
+HTTP 生命周期测试覆盖短连接、301 响应后的正常关闭、同一长连接的多次请求、认证重试失败、初始及后续请求截断、请求体/响应体截断、目标连接失败、关闭回调及请求头大小限制。测试入口应用与构建相同的 HTTP 补丁，并将复制的协议源码与锁定模块归档比对。
 
 健康检查专项覆盖进程及 socket 归属、双入口缺失、错误地址和端口、IPv4/IPv6，以及启用本地认证时连续检查不建立连接。proc 快照检查与真实子进程的 exe、cmdline、fd 结合验证；原生 proc 用例需要内核提供 TCP 表，缺少该能力时明确跳过。
 
