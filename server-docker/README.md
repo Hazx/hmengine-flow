@@ -91,7 +91,7 @@ FLOW_DNS_SERVER | 支持 TCP 查询的 DNS 服务器 IP | IP 地址，不接受�
 FLOW_DNS_PORT | TCP DNS 端口 | `1`~`65535` | `53`
 FLOW_LOG_LEVEL | 内核日志级别 | `info` / `warn` / `error` | `warn`
 FLOW_CONNECT_TIMEOUT | 连接目标服务超时 | 正整数加 `ms` / `s` / `m` / `h` | `10s`
-FLOW_TCP_CONGESTION | 为 AnyTLS 监听及目标 TCP 出站选择拥塞算法 | `bbr` / `system` | `bbr`
+FLOW_TCP_CONGESTION | TCP 拥塞算法 | `bbr` / `system` | `bbr`
 FLOW_PADDING_FILE | 自定义填充策略 JSON 文件 | 文件路径 | 空，使用内核默认策略
 TZ | 日志时区 | 系统时区名称 | `Asia/Shanghai`
 
