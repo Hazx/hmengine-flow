@@ -7,10 +7,8 @@ import (
 	"encoding/hex"
 	"encoding/xml"
 	"errors"
-	"html"
 	"io"
 	"log"
-	"mime"
 	"net"
 	"net/http"
 	"strconv"
@@ -96,15 +94,8 @@ func (h errorHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	payload := append([]byte(xml.Header), body...)
 	payload = append(payload, '\n')
-	contentType := "application/xml"
-	if acceptsHTML(r.Header) {
-		contentType = "text/html; charset=utf-8"
-		payload = []byte("<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>AccessDenied</title></head>\n" +
-			"<body><h1>AccessDenied</h1><pre>" + html.EscapeString(string(payload)) + "</pre></body></html>\n")
-	}
 	w.Header().Set("Server", "MinIO")
-	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Vary", "Accept")
+	w.Header().Set("Content-Type", "application/xml")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
 	w.Header().Set("X-Amz-Request-Id", requestID)
@@ -113,37 +104,6 @@ func (h errorHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodHead {
 		_, _ = w.Write(payload)
 	}
-}
-
-// An explicit HTML preference selects the browser page. Other requests keep XML.
-func acceptsHTML(header http.Header) bool {
-	var htmlQuality, xmlQuality float64
-	for _, value := range header.Values("Accept") {
-		for _, item := range strings.Split(value, ",") {
-			mediaType, parameters, err := mime.ParseMediaType(strings.TrimSpace(item))
-			if err != nil {
-				continue
-			}
-			quality := 1.0
-			if text, exists := parameters["q"]; exists {
-				quality, err = strconv.ParseFloat(text, 64)
-				if err != nil || !(quality >= 0 && quality <= 1) {
-					continue
-				}
-			}
-			switch mediaType {
-			case "text/html":
-				if quality > htmlQuality {
-					htmlQuality = quality
-				}
-			case "application/xml", "text/xml":
-				if quality > xmlQuality {
-					xmlQuality = quality
-				}
-			}
-		}
-	}
-	return htmlQuality > 0 && htmlQuality >= xmlQuality
 }
 
 type notifyConn struct {

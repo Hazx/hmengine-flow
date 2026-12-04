@@ -10,7 +10,7 @@
 
 对应镜像及版本：
 
-- 服务端：`hazx/hmengine-flow:server-1.0-r1`
+- 服务端：`hazx/hmengine-flow:server-1.0-r2`
 
 # 组件版本
 
@@ -59,7 +59,7 @@ docker run -d \
     -v /path/to/hmengine-flow/certs:/flow_server/certs \
     -e FLOW_PASSWORD=你的密码 \
     -e TZ=Asia/Shanghai \
-    hazx/hmengine-flow:server-1.0-r1
+    hazx/hmengine-flow:server-1.0-r2
 ```
 
 如使用已有证书，在相同示例中增加 `-e FLOW_TLS_MODE=file`，并将证书目录改为只读挂载。该模式要求目录中已有有效证书链和对应私钥，不会自动生成证书。
@@ -109,7 +109,7 @@ TZ | 日志时区 | 系统时区名称 | `Asia/Shanghai`
 
 ## HTTPS 回落响应
 
-TLS 握手完成后，合法 AnyTLS 认证继续代理；认证失败的 HTTP 请求会通过同端口 HTTPS 返回类 S3 的错误页面。浏览器请求的页面标题固定为 `AccessDenied`，其他请求返回 XML。
+TLS 握手完成后，合法 AnyTLS 认证继续代理；认证失败的 HTTP 请求会通过同端口 HTTPS 返回类 S3 的 XML 错误响应。
 
 ## 服务端默认参数
 
@@ -127,7 +127,7 @@ UDP 目标转发 | 默认开启，通过 AnyTLS TCP 隧道承载 UoT；`FLOW_UDP
 容器运行用户 | `root`
 默认证书 | 首次生成的随机自签证书，后续复用
 TLS ALPN | `http/1.1`；本版回落不宣称支持 HTTP/2
-认证失败回落 | 同端口 HTTPS，S3 风格 403 响应；浏览器页面标题为 `AccessDenied`
+认证失败回落 | 同端口 HTTPS，S3 风格 403 XML 响应
 日志输出 | stdout / stderr，不在镜像内累计日志文件
 健康检查 | 每 30 秒只读核对核心进程及其 TCP 监听 socket，不建立探测连接
 
@@ -268,9 +268,9 @@ go build -mod=readonly -p "${BUILD_JOBS:-2}" -trimpath -buildvcs=false \
 由使用者构建后检查实际体积：
 
 ```shell
-docker image inspect hazx/hmengine-flow:server-1.0-r1 --format '{{.Size}}'
-docker history hazx/hmengine-flow:server-1.0-r1
-docker run --rm --entrypoint bash hazx/hmengine-flow:server-1.0-r1 -c \
+docker image inspect hazx/hmengine-flow:server-1.0-r2 --format '{{.Size}}'
+docker history hazx/hmengine-flow:server-1.0-r2
+docker run --rm --entrypoint bash hazx/hmengine-flow:server-1.0-r2 -c \
     'du -sh /flow_server /var/lib/apt/lists /var/cache/apt/archives; command -v go git gcc || true'
 ```
 
@@ -300,7 +300,7 @@ git clone --depth 1 --branch v1.14.7 https://github.com/SagerNet/sing-box.git /t
 GOMAXPROCS=2 python3 tests/check_fallback.py --source /tmp/sing-box-tests
 ```
 
-脚本验证源码提交，复制到临时目录后应用补丁，用锁定的 Go 1.27.4 执行测试，不修改传入的工作区、不构建 Docker 镜像。测试覆盖 S3 XML/HTML 响应、固定页面标题、内容转义、随机请求标识、HEAD、连接生命周期、认证首包超时清理、强制 TLS，以及同一个本地 TLS 监听上的未授权 HTTPS 回落和合法 AnyTLS 转发，并检查自签证书信任行为。
+脚本验证源码提交，复制到临时目录后应用补丁，用锁定的 Go 1.27.4 执行测试，不修改传入的工作区、不构建 Docker 镜像。测试覆盖浏览器及其他请求的 S3 XML 响应、随机请求标识、HEAD、连接生命周期、认证首包超时清理、强制 TLS，以及同一个本地 TLS 监听上的未授权 HTTPS 回落和合法 AnyTLS 转发，并检查自签证书信任行为。
 
 ## 部署检查
 

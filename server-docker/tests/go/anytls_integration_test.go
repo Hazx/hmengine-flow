@@ -123,6 +123,9 @@ func TestAnyTLSAndHTTPSShareTLSListener(t *testing.T) {
 		if response.StatusCode != 403 || response.TLS == nil || response.TLS.Version != tls.VersionTLS13 {
 			t.Fatal("fallback did not preserve HTTPS/TLS 1.3")
 		}
+		if response.Header.Get("Content-Type") != "application/xml" {
+			t.Fatal("fallback did not return XML")
+		}
 		if strings.Contains(string(data), "not-for-reflection") {
 			t.Fatal("query leaked into fallback response")
 		}
@@ -131,15 +134,6 @@ func TestAnyTLSAndHTTPSShareTLSListener(t *testing.T) {
 				t.Fatal("HEAD returned a body")
 			}
 			continue
-		}
-		if strings.HasPrefix(response.Header.Get("Content-Type"), "text/html") {
-			if !strings.HasPrefix(test.accept, "text/html") || !strings.Contains(string(data), "<title>AccessDenied</title>") {
-				t.Fatal("invalid browser fallback title")
-			}
-			continue
-		}
-		if strings.HasPrefix(test.accept, "text/html") {
-			t.Fatal("browser request did not receive HTML")
 		}
 		var body struct{ Code, Message, Resource, RequestId, HostId string }
 		if err = xml.Unmarshal(data, &body); err != nil {

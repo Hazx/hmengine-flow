@@ -5,7 +5,7 @@ set -euo pipefail
 ## 所有 Docker 阶段均使用 ubuntu:resolute-20261123。
 docker_path=hazx
 docker_img=hmengine-flow
-docker_tag=server-1.0-r1
+docker_tag=server-1.0-r2
 make_threads=${1:-2}
 pwd_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 
