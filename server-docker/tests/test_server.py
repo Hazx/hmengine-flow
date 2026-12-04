@@ -313,7 +313,7 @@ esac
         result = subprocess.run(["bash", str(project / "build.sh"), "4"],
                                 env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        archive = project / "output/hmengine-flow-server-1.0-r0-arm64.tar.gz"
+        archive = project / "output/hmengine-flow-server-1.0-r1-arm64.tar.gz"
         self.assertEqual(gzip.decompress(archive.read_bytes()), b"mock-image")
         calls = log.read_text()
         self.assertIn("--platform linux/arm64", calls)

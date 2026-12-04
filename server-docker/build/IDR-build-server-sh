@@ -58,5 +58,5 @@ done < /out/licenses/modules.txt
 cut -d '|' -f 1,2 /out/licenses/modules.txt > /out/licenses/modules.tmp
 mv /out/licenses/modules.tmp /out/licenses/modules.txt
 cat > /out/components.json <<EOF
-{"project":"HMengine-Flow","version":"1.0-r0","sing_box":"${sing_box_version}","sing_box_commit":"${sing_box_commit}","patches":["tcp-congestion","anytls-s3-fallback"],"go":"${go_version}","base":"ubuntu:resolute-20261123"}
+{"project":"HMengine-Flow","version":"1.0-r1","sing_box":"${sing_box_version}","sing_box_commit":"${sing_box_commit}","patches":["tcp-congestion","anytls-s3-fallback"],"go":"${go_version}","base":"ubuntu:resolute-20261123"}
 EOF

@@ -10,7 +10,7 @@
 
 对应镜像及版本：
 
-- 服务端：`hazx/hmengine-flow:server-1.0-r0`
+- 服务端：`hazx/hmengine-flow:server-1.0-r1`
 
 # 组件版本
 
@@ -59,7 +59,7 @@ docker run -d \
     -v /path/to/hmengine-flow/certs:/flow_server/certs \
     -e FLOW_PASSWORD=你的密码 \
     -e TZ=Asia/Shanghai \
-    hazx/hmengine-flow:server-1.0-r0
+    hazx/hmengine-flow:server-1.0-r1
 ```
 
 如使用已有证书，在相同示例中增加 `-e FLOW_TLS_MODE=file`，并将证书目录改为只读挂载。该模式要求目录中已有有效证书链和对应私钥，不会自动生成证书。
@@ -268,9 +268,9 @@ go build -mod=readonly -p "${BUILD_JOBS:-2}" -trimpath -buildvcs=false \
 由使用者构建后检查实际体积：
 
 ```shell
-docker image inspect hazx/hmengine-flow:server-1.0-r0 --format '{{.Size}}'
-docker history hazx/hmengine-flow:server-1.0-r0
-docker run --rm --entrypoint bash hazx/hmengine-flow:server-1.0-r0 -c \
+docker image inspect hazx/hmengine-flow:server-1.0-r1 --format '{{.Size}}'
+docker history hazx/hmengine-flow:server-1.0-r1
+docker run --rm --entrypoint bash hazx/hmengine-flow:server-1.0-r1 -c \
     'du -sh /flow_server /var/lib/apt/lists /var/cache/apt/archives; command -v go git gcc || true'
 ```
 
