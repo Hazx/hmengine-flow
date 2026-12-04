@@ -17,15 +17,17 @@ Node.js（构建工具） | 24.23.0
 apple-codesign（构建工具） | 0.29.0
 规则数据 | MetaCubeX/meta-rules-dat 的中国大陆域名与 IP 集合
 
-Go、Node.js、Electron、mihomo 与签名工具版本在 `build/versions.json` 中锁定。mihomo 增加了按线路导入证书根、固定 SHA-256 SPKI、最低 TLS 1.3 配置及随 GUI 退出的进程监护；源文件和补丁脚本位于 `build/`，产物 `licenses/` 内保留源码来源和许可证。
+Go、Node.js、Electron、mihomo 与签名工具版本在 `build/versions.json` 中锁定。mihomo 增加了按线路导入证书根、固定 SHA-256 SPKI、最低 TLS 1.3 配置及随 GUI 退出的进程监护；源文件和补丁脚本位于 `build/`。
 
 # 支持平台
 
 系统 | 兼容基线 | 架构
 ---|---|---
-Windows | amd64：Windows 10 22H2 起；arm64：Windows 11 起 | amd64、arm64
+Windows | Windows 10 22H2 起| amd64
+Windows | Windows 11 起 | arm64
 macOS | macOS 14 起 | amd64、arm64
-Linux | Ubuntu 24.04 起；其他发行版需具备兼容系统库与图形环境 | amd64、arm64
+Linux | Ubuntu 24.04 起 | amd64、arm64
+Linux | 其他发行版需具备兼容系统库与图形环境 | amd64、arm64
 
 仅提供 64 位版本。Linux 系统代理适配 GNOME/Cinnamon 和 KDE Plasma 5/6，需要对应的 `gsettings` 或 `kreadconfig`/`kwriteconfig` 工具及桌面会话；其他桌面可在应用内手动设置代理。Linux 托盘需要桌面支持 StatusNotifier/AppIndicator。Electron 运行需要系统允许 Chromium 沙箱；受限发行版需由管理员配置沙箱权限，程序不通过关闭沙箱启动。
 
@@ -89,13 +91,19 @@ HMengine-Flow-1.0-r0-<系统>-<架构>/
 └── data/                 # 首次运行创建
     ├── config.json       # 线路、密码、规则及偏好
     ├── rules/            # 本实例的规则缓存
-    ├── logs/             # 日志及轮转文件
+    ├── logs/             # client.log 和 client.log.1，每份最多 25MB
     ├── runtime/          # 核心配置、系统代理恢复信息
     ├── electron/
     └── session/
 ```
 
 复制目录应先退出程序。配置包含线路和上游代理密码，请妥善保管目录；密码不会写入启动命令参数。开机启动入口写入操作系统要求的位置，本机 IPC 与实例控制锁使用系统临时目录，它们不保存线路配置。
+
+## 日志文件
+
+运行日志默认写入 `data/logs/client.log`。每份文件上限为 25MB（`25×1024×1024` 字节）；写满或下一条日志将使其超限时，先删除已有的 `client.log.1`，再将 `client.log` 重命名为 `client.log.1`，新建空的 `client.log` 继续写入。最多保留两份文件，总容量约 50MB。
+
+轮换按 UTF-8 字节计数并保留完整日志行，写入与轮换串行处理。启动时会整理历史超大文件，保留末尾完整行；正常退出前等待核心输出及待写日志结束。界面仍显示最近 500 条日志。
 
 # 编译与打包
 
@@ -165,6 +173,6 @@ python3 tests/test_package.py  # 图标测试需要 Pillow
 python3 tests/check_core.py --source /path/to/mihomo-source --go /path/to/go
 ```
 
-测试覆盖配置生成、规则优先级与更新回滚、多实例系统代理控制权、便携目录、构建镜像复用、PNG 图标转换、ZIP 权限/符号链接，以及真实 TLS 握手中的证书和公钥验证。构建入口测试使用替身 Docker，不制作镜像；核心测试在临时副本中应用补丁，传入源码应对应 `versions.json` 的锁定版本。
+测试覆盖配置生成、规则优先级与更新回滚、多实例系统代理控制权、便携目录、双文件日志轮换与退出排空、构建镜像复用、PNG 图标转换、ZIP 权限/符号链接，以及真实 TLS 握手中的证书和公钥验证。构建入口测试使用替身 Docker，不制作镜像；核心测试在临时副本中应用补丁，传入源码应对应 `versions.json` 的锁定版本。
 
 发布验收应在各目标系统检查窗口/托盘、登录自启、系统代理应用与恢复、混合端口、线路切换、上游 HTTP CONNECT、证书拒绝和 UDP over TCP；macOS 还应检查签名与首次打开流程。
