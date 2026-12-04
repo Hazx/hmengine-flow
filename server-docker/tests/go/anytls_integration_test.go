@@ -108,8 +108,12 @@ func TestAnyTLSAndHTTPSShareTLSListener(t *testing.T) {
 	transport := &http.Transport{TLSClientConfig: clientTLS.Clone()}
 	defer transport.CloseIdleConnections()
 	web := &http.Client{Transport: transport, Timeout: 3 * time.Second}
-	for _, method := range []string{"GET", "HEAD"} {
-		request, _ := http.NewRequest(method, "https://"+address+"/bucket/object?token=not-for-reflection", nil)
+	for _, test := range []struct{ method, accept string }{
+		{"GET", "application/xml"}, {"HEAD", "application/xml"},
+		{"GET", "text/html,application/xml;q=0.9"}, {"HEAD", "text/html"},
+	} {
+		request, _ := http.NewRequest(test.method, "https://"+address+"/bucket/object?token=not-for-reflection", nil)
+		request.Header.Set("Accept", test.accept)
 		response, err := web.Do(request)
 		if err != nil {
 			t.Fatal(err)
@@ -119,11 +123,23 @@ func TestAnyTLSAndHTTPSShareTLSListener(t *testing.T) {
 		if response.StatusCode != 403 || response.TLS == nil || response.TLS.Version != tls.VersionTLS13 {
 			t.Fatal("fallback did not preserve HTTPS/TLS 1.3")
 		}
-		if method == "HEAD" {
+		if strings.Contains(string(data), "not-for-reflection") {
+			t.Fatal("query leaked into fallback response")
+		}
+		if test.method == "HEAD" {
 			if len(data) != 0 {
 				t.Fatal("HEAD returned a body")
 			}
 			continue
+		}
+		if strings.HasPrefix(response.Header.Get("Content-Type"), "text/html") {
+			if !strings.HasPrefix(test.accept, "text/html") || !strings.Contains(string(data), "<title>AccessDenied</title>") {
+				t.Fatal("invalid browser fallback title")
+			}
+			continue
+		}
+		if strings.HasPrefix(test.accept, "text/html") {
+			t.Fatal("browser request did not receive HTML")
 		}
 		var body struct{ Code, Message, Resource, RequestId, HostId string }
 		if err = xml.Unmarshal(data, &body); err != nil {
@@ -131,9 +147,6 @@ func TestAnyTLSAndHTTPSShareTLSListener(t *testing.T) {
 		}
 		if body.Code != "AccessDenied" || body.Resource != "/bucket/object" || body.RequestId != response.Header.Get("X-Amz-Request-Id") {
 			t.Fatal("invalid S3 XML response")
-		}
-		if strings.Contains(string(data), "not-for-reflection") {
-			t.Fatal("query leaked into fallback response")
 		}
 	}
 	client, err := lib.NewClient(context.Background(), lib.ClientConfig{
