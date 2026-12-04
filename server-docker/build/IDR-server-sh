@@ -24,7 +24,7 @@ auth_sources=0
 
 export FLOW_LISTEN=${FLOW_LISTEN-0.0.0.0}
 export FLOW_PORT=${FLOW_PORT-8443}
-export FLOW_DNS_SERVER=${FLOW_DNS_SERVER-1.1.1.1}
+export FLOW_DNS_SERVER=${FLOW_DNS_SERVER-223.5.5.5}
 export FLOW_DNS_PORT=${FLOW_DNS_PORT-53}
 export FLOW_USER_NAME=${FLOW_USER_NAME-default}
 export FLOW_TLS_CERT=${FLOW_TLS_CERT-/flow_server/certs/fullchain.pem}

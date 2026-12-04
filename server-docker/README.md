@@ -14,7 +14,6 @@
 
 # 组件版本
 
-- 项目版本：`1.0-r0`
 - sing-box：`1.14.7`，源码提交 `36c518d82febfc36a2ce65ab5557ab14948e9afa`，附加 HMengine-Flow TCP 拥塞控制、S3 回落及 UDP 逐包目标检查
 - Go 编译工具链：`1.27.4`，官方 Linux 发行包按 SHA-256 校验
 - 编译环境和最终运行环境基础镜像：`ubuntu:resolute-20261123`
@@ -71,30 +70,30 @@ docker run -d \
 
 以下变量由 HMengine-Flow 启动脚本解析。所有配置在容器启动时读取；修改环境变量须重新创建容器，修改用户或填充文件后须重启容器。
 
-环境变量 | 功能说明 | 参数值 | 默认值 | 仅可通过环境变量配置
----|---|---|---|---
-FLOW_PASSWORD | 单用户密码（与下方两种认证来源三选一） | 非空字符串 | 无 | √
-FLOW_PASSWORD_FILE | 密码文件路径（推荐） | 容器内可读文件路径 | 无 | √
-FLOW_USERS_FILE | 多用户 JSON 文件路径 | 容器内可读文件路径 | 无 | √
-FLOW_USER_NAME | 单用户管理标识（不是客户端认证用户名） | 非空字符串 | `default` | √
-FLOW_LISTEN | 容器内监听 IP | IPv4 / IPv6 地址 | `0.0.0.0` | √
-FLOW_PORT | 容器内监听端口 | `1`~`65535` | `8443` | √
-FLOW_TLS_MODE | 证书生成/加载模式 | `self_signed` / `file` | `self_signed` | √
-FLOW_TLS_VALID_DAYS | 自签证书有效期，单位为天 | `1`~`36500` 的整数 | `365` | √
-FLOW_TLS_COUNTRY | 自签证书国家字段（C） | 两位国家代码，如 `CN` / `US`；`random` 表示随机 | `random` | √
-FLOW_TLS_SERVER_NAME | 生成证书的名称；已有证书时验证名称是否匹配 | DNS 名称或 IP | 新证书使用随机名称；已有证书从 SAN/CN 提取 | √
-FLOW_TLS_CERT | PEM 格式证书链路径 | 文件路径 | `/flow_server/certs/fullchain.pem` | √
-FLOW_TLS_KEY | PEM 格式未加密私钥路径 | 文件路径 | `/flow_server/certs/privkey.pem` | √
-FLOW_TLS_MIN_VERSION | 最低 TLS 版本 | `1.2` / `1.3` | `1.3` | √
-FLOW_FALLBACK_ENABLED | 认证失败的 S3 风格 HTTPS 回落 | `true` / `false` | `true` | √
-FLOW_UDP_ENABLED | 接受 AnyTLS TCP 隧道内封装的 UDP 请求 | `true` / `false` | `true` | √
-FLOW_DNS_SERVER | 支持 TCP 查询的 DNS 服务器 IP | IP 地址，不接受域名 | `1.1.1.1` | √
-FLOW_DNS_PORT | TCP DNS 端口 | `1`~`65535` | `53` | √
-FLOW_LOG_LEVEL | 内核日志级别 | `info` / `warn` / `error` | `warn` | √
-FLOW_CONNECT_TIMEOUT | 连接目标服务超时 | 正整数加 `ms` / `s` / `m` / `h` | `10s` | √
-FLOW_TCP_CONGESTION | 为 AnyTLS 监听及目标 TCP 出站选择拥塞算法 | `bbr` / `system` | `bbr` | √
-FLOW_PADDING_FILE | 自定义填充策略 JSON 文件 | 文件路径 | 空，使用内核默认策略 | √
-TZ | 日志时区 | 系统时区名称 | `Asia/Shanghai` | √
+环境变量 | 功能说明 | 参数值 | 默认值
+---|---|---|---
+FLOW_PASSWORD | 单用户密码（与下方两种认证来源三选一） | 非空字符串 | 无
+FLOW_PASSWORD_FILE | 密码文件路径（推荐） | 容器内可读文件路径 | 无
+FLOW_USERS_FILE | 多用户 JSON 文件路径 | 容器内可读文件路径 | 无
+FLOW_USER_NAME | 单用户管理标识（不是客户端认证用户名） | 非空字符串 | `default`
+FLOW_LISTEN | 容器内监听 IP | IPv4 / IPv6 地址 | `0.0.0.0`
+FLOW_PORT | 容器内监听端口 | `1`~`65535` | `8443`
+FLOW_TLS_MODE | 证书生成/加载模式 | `self_signed` / `file` | `self_signed`
+FLOW_TLS_VALID_DAYS | 自签证书有效期，单位为天 | `1`~`36500` 的整数 | `365`
+FLOW_TLS_COUNTRY | 自签证书国家字段（C） | 两位国家代码，如 `CN` / `US`；`random` 表示随机 | `random`
+FLOW_TLS_SERVER_NAME | 生成证书的名称；已有证书时验证名称是否匹配 | DNS 名称或 IP | 新证书使用随机名称；已有证书从 SAN/CN 提取
+FLOW_TLS_CERT | PEM 格式证书链路径 | 文件路径 | `/flow_server/certs/fullchain.pem`
+FLOW_TLS_KEY | PEM 格式未加密私钥路径 | 文件路径 | `/flow_server/certs/privkey.pem`
+FLOW_TLS_MIN_VERSION | 最低 TLS 版本 | `1.2` / `1.3` | `1.3`
+FLOW_FALLBACK_ENABLED | 认证失败的 S3 风格 HTTPS 回落 | `true` / `false` | `true`
+FLOW_UDP_ENABLED | 接受 AnyTLS TCP 隧道内封装的 UDP 请求 | `true` / `false` | `true`
+FLOW_DNS_SERVER | 支持 TCP 查询的 DNS 服务器 IP | IP 地址，不接受域名 | `223.5.5.5`
+FLOW_DNS_PORT | TCP DNS 端口 | `1`~`65535` | `53`
+FLOW_LOG_LEVEL | 内核日志级别 | `info` / `warn` / `error` | `warn`
+FLOW_CONNECT_TIMEOUT | 连接目标服务超时 | 正整数加 `ms` / `s` / `m` / `h` | `10s`
+FLOW_TCP_CONGESTION | 为 AnyTLS 监听及目标 TCP 出站选择拥塞算法 | `bbr` / `system` | `bbr`
+FLOW_PADDING_FILE | 自定义填充策略 JSON 文件 | 文件路径 | 空，使用内核默认策略
+TZ | 日志时区 | 系统时区名称 | `Asia/Shanghai`
 
 **Tips:**
 
