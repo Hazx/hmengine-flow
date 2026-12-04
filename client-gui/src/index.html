@@ -35,5 +35,5 @@
 <div class="switch-list"><label class="toggle"><input name="allowLAN" type="checkbox">允许局域网其他设备连入</label><label class="toggle"><input name="autostart" type="checkbox">开机启动（登录后驻留托盘）</label><label class="toggle"><input name="connectOnLaunch" type="checkbox">程序启动后自动连接所选线路</label></div>
 <h3>局域网代理认证</h3><p class="muted">本机回环访问免认证；局域网设备使用以下用户名与密码。</p><div class="grid"><label>用户名（留空关闭）<input name="localUsername" autocomplete="off"></label><label>密码<input name="localPassword" type="password" autocomplete="off"></label></div>
 <p class="muted">每个程序目录独立保存配置。多开时请为各实例设置不同端口。</p><p id="directory" class="path"></p><div class="form-actions"><button class="primary" type="submit">保存设置</button></div></form></section>
-<section id="tab-logs" hidden><div class="section-heading"><div><h2>运行日志</h2><p>显示最近 500 条日志，文件保存在当前目录的 data/logs。</p></div></div><pre id="log-output" class="card"></pre></section>
+<section id="tab-logs" hidden><div class="section-heading"><div><h2>运行日志</h2><p>显示最近 500 条日志；data/logs 下的 client.log 和 client.log.1 每份最多 25MB。</p></div></div><pre id="log-output" class="card"></pre></section>
 <footer>关闭窗口后继续驻留托盘；在托盘菜单选择“退出”结束程序。</footer></main><script src="renderer.cjs"></script></body></html>

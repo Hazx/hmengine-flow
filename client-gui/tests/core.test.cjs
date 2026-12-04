@@ -2,6 +2,26 @@
 const test=require('node:test'); const assert=require('node:assert/strict');
 const fs=require('node:fs'); const path=require('node:path'); const os=require('node:os'); const net=require('node:net'); const {spawn}=require('node:child_process'); const {once}=require('node:events');
 const {Core,coreEnvironment,availablePort}=require('../src/core.cjs'); const {defaults}=require('../src/model.cjs');
+const {pipeLogs}=require('../src/core.cjs');
+const {PassThrough}=require('node:stream'); const {EventEmitter}=require('node:events');
+
+test('核心日志跨分块解码中文和表情，并保留未换行的最后一条', async()=> {
+ const stream=new PassThrough(), lines=[]; pipeLogs(stream,line=>lines.push(line));
+ const data=Buffer.from('启动中文🙂\r\n最后一条中文🙂');
+ for(let offset=0;offset<data.length;offset+=2)stream.write(data.subarray(offset,offset+2));
+ const ended=once(stream,'end');stream.end();await ended;
+ assert.deepEqual(lines,['启动中文🙂','最后一条中文🙂']);
+});
+
+test('停止核心等待输出流关闭，而不仅是收到 exit', async()=> {
+ const child=new EventEmitter();child.kill=()=>{process.nextTick(()=>child.emit('exit',0,null));return true;};
+ const outputClosed=new Promise(resolve=>child.once('close',resolve));
+ const core=Object.assign(Object.create(Core.prototype),{child,outputClosed,running:true});
+ const stopped=core.stop();let finished=false;stopped.then(()=>{finished=true;});
+ try {await once(child,'exit');assert.equal(finished,false);}
+ finally {child.emit('close');await stopped;}
+ assert.equal(core.child,null);assert.equal(core.running,false);
+});
 async function setup(t){
  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'hmflow-ipc-'));t.after(()=>fs.rmSync(directory,{recursive:true,force:true}));
  const core=new Core({directory,resources:directory,log:()=>{},spawnProcess:(_binary,args,options)=>spawn(process.execPath,[path.join(__dirname,'fake-core.cjs'),...args],options)});core.binary=process.execPath;

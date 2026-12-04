@@ -9,6 +9,7 @@ const { Core } = require('./core.cjs');
 const { Rules } = require('./rules.cjs');
 const { SystemProxy } = require('./system-proxy.cjs');
 const { Autostart } = require('./autostart.cjs');
+const { RotatingLog } = require('./logger.cjs');
 let store, root, resources;
 try {
   root = fs.realpathSync(portableRoot(process.execPath, process.platform));
@@ -24,6 +25,7 @@ try {
 if (!app.requestSingleInstanceLock()) app.exit(0);
 let win, tray, core, rules, system, startup, quitting = false, queue = Promise.resolve();
 const logs = [];
+const fileLog = store ? new RotatingLog(path.join(store.directory, 'logs')) : null;
 function redact(text) {
   let result = String(text).replace(/(password|authorization|hmflow-root-pem)\s*[:=]\s*[^,\s]+/gi, '$1=[隐藏]');
   if (store) for (const secret of [store.config.localPassword, ...store.config.lines.flatMap(l => [l.password, l.upstream.password])].filter(Boolean)) result = result.split(secret).join('[隐藏]');
@@ -32,10 +34,7 @@ function redact(text) {
 function log(level, message) {
   if (store && ((level === 'info' && store.config.logLevel !== 'info') || (level === 'warn' && store.config.logLevel === 'error'))) return;
   const entry = `${new Date().toISOString()} [${level}] ${redact(message)}`; logs.push(entry); if (logs.length > 500) logs.shift();
-  if (store) {
-    const file = path.join(store.directory, 'logs', 'client.log');
-    try { if (fs.existsSync(file) && fs.statSync(file).size > 2 * 1024 * 1024) fs.renameSync(file, file + '.1'); fs.appendFileSync(file, entry + '\n', { mode: 0o600 }); } catch {}
-  }
+  fileLog?.write(entry).catch(() => {});
   if (win && !win.isDestroyed()) win.webContents.send('flow:log', entry);
 }
 function serialize(task) { const pending = queue.then(task); queue = pending.catch(() => {}); return pending; }
@@ -143,7 +142,7 @@ app.on('activate', showWindow);
 app.on('window-all-closed', () => {});
 app.on('before-quit', event => {
   if (quitting) return; event.preventDefault();
-  action(async () => { await system.disable(); await core.stop(); quitting = true; tray?.destroy(); app.quit(); });
+  action(async () => { await system?.disable(); await core?.stop(); await fileLog?.close(); quitting = true; tray?.destroy(); app.quit(); });
 });
 app.whenReady().then(async () => {
   core = new Core({ directory: store.directory, resources, log });
@@ -177,4 +176,4 @@ app.whenReady().then(async () => {
     if (Date.now() - last >= store.config.rules.updateHours * 3600000) serialize(updateRules).catch(err => { log('error', err.message); notify(); });
   };
   setTimeout(scheduledUpdate, 3000).unref(); setInterval(scheduledUpdate, 3600000).unref();
-}).catch(err => { dialog.showErrorBox('启动失败', redact(err.message)); quitting = true; app.exit(1); });
+}).catch(async err => { dialog.showErrorBox('启动失败', redact(err.message)); await fileLog?.close(); quitting = true; app.exit(1); });

@@ -6,6 +6,7 @@ const http = require('node:http');
 const net = require('node:net');
 const { spawn } = require('node:child_process');
 const { EventEmitter } = require('node:events');
+const { StringDecoder } = require('node:string_decoder');
 const { instanceKey, makeCore } = require('./model.cjs');
 const { atomicJSON } = require('./store.cjs');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -19,6 +20,7 @@ class Core extends EventEmitter {
     this.endpoint = process.platform === 'win32' ? `\\\\.\\pipe\\hmflow-${user}-${this.key}` : path.join(socketDir, `${this.key}.sock`);
     this.binary = path.join(resources, 'core', process.platform === 'win32' ? 'mihomo.exe' : 'mihomo');
     this.running = false; this.child = null; this.stderr = '';
+    this.outputClosed = Promise.resolve();
   }
   request(method, route, data, timeout = 12000) {
     return new Promise((resolve, reject) => {
@@ -63,12 +65,10 @@ class Core extends EventEmitter {
     const child = this.spawnProcess(this.binary, ['-d', this.directory, '-f', file], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...coreEnvironment(), HMFLOW_PARENT_WATCH: '1' } });
     child.stdin.on('error', () => {});
     this.child = child;
+    this.outputClosed = new Promise(resolve => child.once('close', resolve));
     child.on('error', err => this.log('error', `核心进程错误：${err.code || '启动失败'}`));
-    const logBuffer = stream => {
-      let buffer = '';
-      stream.on('data', part => { buffer += part.toString(); const lines = buffer.split(/\r?\n/); buffer = lines.pop(); for (const line of lines) this.log('core', line); if (buffer.length > 65536) buffer = buffer.slice(-65536); });
-    };
-    logBuffer(child.stdout); logBuffer(child.stderr);
+    pipeLogs(child.stdout, line => this.log('core', line));
+    pipeLogs(child.stderr, line => this.log('core', line));
     child.once('exit', (code, signal) => {
       if (this.child === child) { this.child = null; this.running = false; this.emit('exit', { code, signal, deliberate: this.stopping }); }
     });
@@ -82,14 +82,15 @@ class Core extends EventEmitter {
     } catch (err) { await this.stop(); throw err; }
   }
   async stop() {
-    const child = this.child; if (!child) return;
+    const child = this.child; if (!child) { await this.outputClosed; return; }
     this.stopping = true;
     await new Promise(resolve => {
       const timer = setTimeout(() => { child.kill('SIGKILL'); }, 5000);
-      child.once('exit', () => { clearTimeout(timer); resolve(); });
+      this.outputClosed.then(() => { clearTimeout(timer); resolve(); });
       child.kill();
     });
     this.running = false;
+    if (this.child === child) this.child = null;
     this.stopping = false;
   }
   async reload(config) {
@@ -102,6 +103,18 @@ class Core extends EventEmitter {
     const result = await this.request('GET', `/proxies/${encodeURIComponent(id)}/delay?timeout=8000&url=${encodeURIComponent('https://www.gstatic.com/generate_204')}`, undefined, 10000);
     return result.delay;
   }
+}
+function pipeLogs(stream, log) {
+  const decoder = new StringDecoder('utf8');
+  let buffer = '';
+  const receive = text => {
+    buffer += text;
+    const lines = buffer.split(/\r?\n/); buffer = lines.pop();
+    for (const line of lines) log(line);
+    if (buffer.length > 65536) buffer = buffer.slice(-65536);
+  };
+  stream.on('data', part => receive(decoder.write(part)));
+  stream.once('end', () => { receive(decoder.end()); if (buffer) log(buffer.replace(/\r$/, '')); buffer = ''; });
 }
 function coreEnvironment() {
   const env = { ...process.env };
@@ -121,4 +134,4 @@ async function availablePort(port, allowLAN) {
     listener.listen({ port, host: allowLAN ? '0.0.0.0' : '127.0.0.1', exclusive: true }, () => listener.close(resolve));
   });
 }
-module.exports = { Core, coreEnvironment, availablePort };
+module.exports = { Core, coreEnvironment, availablePort, pipeLogs };
