@@ -10,7 +10,7 @@
 
 对应镜像及版本：
 
-- 客户端：`hazx/hmengine-flow:client-1.0-r0`
+- 客户端：`hazx/hmengine-flow:client-1.0-r1`
 
 # 组件版本
 
@@ -29,6 +29,7 @@
 
 - 可信服务端证书：可只读挂载到 `/flow_client/certs/server.pem`
 - 自动生成的运行配置：`/flow_client/run/config.json`，目录权限 `0700`、文件权限 `0600`，每次启动重新生成，无需持久化
+- 核心进程记录：`/flow_client/run/client.pid`，文件权限 `0600`，启动时写入，供健康检查使用，无需持久化
 - 内核及运行脚本：`/flow_client/bin/`
 - 组件版本：`/flow_client/components.json`
 
@@ -56,7 +57,7 @@ docker run -d \
     -e FLOW_TLS_SERVER_NAME=证书中的server_name \
     -e FLOW_TLS_CERT_FILE=/flow_client/certs/server.pem \
     -e FLOW_LISTEN=127.0.0.1 \
-    hazx/hmengine-flow:client-1.0-r0
+    hazx/hmengine-flow:client-1.0-r1
 ```
 
 示例使用 Linux host 网络，无需设置 `-p`，应用可直接访问协商出的 UDP 中继端口。`FLOW_LISTEN=127.0.0.1` 仅允许宿主机本地访问；局域网访问时改为 `0.0.0.0` 或指定网卡地址，并配置本地认证和防火墙规则。
@@ -145,7 +146,7 @@ TLS ALPN | `http/1.1`
 TCP 拥塞选择 | `bbr`，使用运行节点提供的实现
 容器运行用户 | `root`
 日志输出 | stdout / stderr，不在镜像内累计日志文件
-健康检查 | 每 30 秒检查本地 HTTP 响应和 SOCKS5 协议协商
+健康检查 | 每 30 秒只读核对核心进程及 HTTP、SOCKS5 两个 TCP 监听 socket
 
 上述为未覆盖环境变量时的默认值；创建容器示例将监听地址设为 `127.0.0.1`。
 
@@ -177,7 +178,9 @@ TCP 拥塞选择 | `bbr`，使用运行节点提供的实现
 
 ## 健康检查与连接检查
 
-Docker 健康检查验证本地 HTTP 响应和 SOCKS5 协议协商，不依赖服务端可达性。完整链路检查通过 HTTP 入口访问指定目标，覆盖上游 CONNECT、AnyTLS 认证、服务端 TLS 信任及目标访问：
+Docker 健康检查读取核心进程记录和 Linux `/proc`，核对可执行文件、启动参数及其持有的 HTTP、SOCKS5 两个监听 socket 的地址、端口与状态。检查不建立连接，不会因探测产生 HTTP EOF 或未完成的 SOCKS5 协商；任一入口缺失或不属于该核心进程时失败。
+
+健康检查用于确认本地监听状态，不依赖服务端可达性。完整链路检查通过 HTTP 入口访问指定目标，覆盖本地 HTTP 代理、上游 CONNECT、AnyTLS 认证、服务端 TLS 信任及目标访问：
 
 ```shell
 docker exec hmengine-flow-client /flow_client/bin/client.sh probe
@@ -250,7 +253,7 @@ bash build.sh
 bash build.sh 8
 ```
 
-构建完成后将输出至 `output/` 目录，文件名为 `hmengine-flow-client-1.0-r0-<架构>.tar.gz`。成品镜像保留在本地 Docker 引擎。
+构建完成后将输出至 `output/` 目录，文件名为 `hmengine-flow-client-1.0-r1-<架构>.tar.gz`。成品镜像保留在本地 Docker 引擎。
 
 ## 构建代理
 
@@ -297,9 +300,9 @@ go build -mod=readonly -p "${BUILD_JOBS:-2}" -trimpath -buildvcs=false \
 构建后检查实际体积和文件：
 
 ```shell
-docker image inspect hazx/hmengine-flow:client-1.0-r0 --format '{{.Size}}'
-docker history hazx/hmengine-flow:client-1.0-r0
-docker run --rm --entrypoint bash hazx/hmengine-flow:client-1.0-r0 -c \
+docker image inspect hazx/hmengine-flow:client-1.0-r1 --format '{{.Size}}'
+docker history hazx/hmengine-flow:client-1.0-r1
+docker run --rm --entrypoint bash hazx/hmengine-flow:client-1.0-r1 -c \
     'du -sh /flow_client /var/lib/apt/lists /var/cache/apt/archives; command -v go git gcc || true'
 ```
 
@@ -331,6 +334,8 @@ GOMAXPROCS=2 python3 tests/check_client.py --source /tmp/sing-box-tests
 ```
 
 脚本在临时副本应用服务端补丁，检查真实 HTTP、HTTPS CONNECT、SOCKS5、本地认证、证书及公钥信任、TCP DNS、上游 CONNECT 无认证和 Basic 认证、UDP 往返及后续目标限制。UDP 目标经测试路由映射至本地回显服务，不依赖外部 UDP 服务。脚本不修改传入源码、不构建 Docker 镜像。
+
+健康检查专项覆盖进程及 socket 归属、双入口缺失、错误地址和端口、IPv4/IPv6，以及启用本地认证时连续检查不建立连接。proc 快照检查与真实子进程的 exe、cmdline、fd 结合验证；原生 proc 用例需要内核提供 TCP 表，缺少该能力时明确跳过。
 
 WSL 1 不支持部分 Linux 优化 UDP 读取系统调用，可在测试命令末尾增加 `--portable-udp`，仅在测试中采用普通 PacketConn 读写；该模式不检查优化读取路径，不改变镜像中的内核。可用 `--run 测试名称正则` 运行指定测试。
 

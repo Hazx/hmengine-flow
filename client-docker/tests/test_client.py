@@ -52,7 +52,9 @@ case "$1" in
       exit 1
     fi
     jq -e '.inbounds | length == 2' "$3" >/dev/null ;;
-  run) [[ ! ${FLOW_PASSWORD+x} && ! ${FLOW_LOCAL_PASSWORD+x} && ! ${FLOW_UPSTREAM_HTTP_PASSWORD+x} && ! ${FLOW_PASSWORD_FILE+x} && ! ${FLOW_LOCAL_PASSWORD_FILE+x} && ! ${FLOW_UPSTREAM_HTTP_PASSWORD_FILE+x} ]] ;;
+  run)
+    [[ ! ${FLOW_PASSWORD+x} && ! ${FLOW_LOCAL_PASSWORD+x} && ! ${FLOW_UPSTREAM_HTTP_PASSWORD+x} && ! ${FLOW_PASSWORD_FILE+x} && ! ${FLOW_LOCAL_PASSWORD_FILE+x} && ! ${FLOW_UPSTREAM_HTTP_PASSWORD_FILE+x} ]]
+    [[ $(<"$(dirname "$0")/../run/client.pid") == "$$" ]] ;;
   version) echo test-only-core ;;
   *) exit 1 ;;
 esac
@@ -188,6 +190,7 @@ esac
         self.start(self.env(FLOW_PASSWORD="s", FLOW_LOCAL_USERNAME="u", FLOW_LOCAL_PASSWORD="p",
             FLOW_UPSTREAM_HTTP_SERVER="127.0.0.1", FLOW_UPSTREAM_HTTP_PORT="3128",
             FLOW_UPSTREAM_HTTP_USERNAME="proxy", FLOW_UPSTREAM_HTTP_PASSWORD="secret"), mode="run")
+        self.assertEqual((self.flow / "run/client.pid").stat().st_mode & 0o777, 0o600)
 
     def test_shell_and_runtime_contents(self):
         for script in [CLIENT / "build.sh", *CLIENT.glob("build/IDR-*-sh")]:
@@ -225,7 +228,7 @@ esac
         env.pop("http_proxy", None)
         result = subprocess.run(["bash", str(project / "build.sh"), "4"], env=env, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        archive = project / "output/hmengine-flow-client-1.0-r0-arm64.tar.gz"
+        archive = project / "output/hmengine-flow-client-1.0-r1-arm64.tar.gz"
         self.assertEqual(gzip.decompress(archive.read_bytes()), b"mock-image")
         self.assertIn("BUILD_JOBS=4", log.read_text())
         self.assertNotIn("proxy.test", log.read_text())

@@ -1,18 +1,22 @@
-// flow-check 检查本地代理协议，或经 HTTP 入口验证完整远端链路。
+// flow-check 只读检查本地代理监听，或经 HTTP 入口验证完整远端链路。
 package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -43,44 +47,115 @@ func localAddress(in proxyInbound) string {
 	return net.JoinHostPort(host, strconv.Itoa(in.Port))
 }
 
-func health(in proxyInbound) error {
-	conn, err := net.DialTimeout("tcp", localAddress(in), time.Second)
+// procRoot 由调用方固定为 /proc；测试可传入隔离快照，不增加运行时配置项。
+func health(configPath string, inbounds []proxyInbound, procRoot string) error {
+	configPath, err := filepath.Abs(configPath)
 	if err != nil {
-		return errors.New("本地代理端口无法连接")
+		return errors.New("客户端配置路径无效")
 	}
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(time.Second))
-	switch in.Type {
-	case "http":
-		// 缺少绝对目标 URL 的请求仅验证本地 HTTP 解析，不访问远端。
-		_, err = io.WriteString(conn, "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
-		if err != nil {
-			return errors.New("HTTP 入口写入失败")
+	pidData, err := os.ReadFile(filepath.Join(filepath.Dir(configPath), "client.pid"))
+	if err != nil {
+		return errors.New("无法读取客户端核心进程记录")
+	}
+	pidText := strings.TrimSpace(string(pidData))
+	pid, err := strconv.Atoi(pidText)
+	if err != nil || pid < 1 || strconv.Itoa(pid) != pidText {
+		return errors.New("客户端核心进程记录无效")
+	}
+	process := filepath.Join(procRoot, pidText)
+	core, coreErr := os.Stat(filepath.Join(filepath.Dir(configPath), "../bin/sing-box"))
+	executable, exeErr := os.Stat(filepath.Join(process, "exe"))
+	if coreErr != nil || exeErr != nil || !os.SameFile(core, executable) {
+		return errors.New("客户端核心进程不存在或身份不匹配")
+	}
+	command, err := os.ReadFile(filepath.Join(process, "cmdline"))
+	arguments := bytes.Split(bytes.TrimSuffix(command, []byte{0}), []byte{0})
+	if err != nil || !bytes.HasSuffix(command, []byte{0}) || len(arguments) != 4 ||
+		string(arguments[1]) != "run" || string(arguments[2]) != "-c" || string(arguments[3]) != configPath {
+		return errors.New("客户端核心进程启动参数不匹配")
+	}
+	fds, err := os.ReadDir(filepath.Join(process, "fd"))
+	if err != nil {
+		return errors.New("无法读取客户端核心 socket")
+	}
+	owned := make(map[string]bool)
+	for _, fd := range fds {
+		link, err := os.Readlink(filepath.Join(process, "fd", fd.Name()))
+		if err == nil && strings.HasPrefix(link, "socket:[") && strings.HasSuffix(link, "]") {
+			owned[strings.TrimSuffix(strings.TrimPrefix(link, "socket:["), "]")] = true
 		}
-		response, err := http.ReadResponse(bufio.NewReader(conn), nil)
-		if err != nil {
-			return errors.New("HTTP 入口没有返回有效响应")
+	}
+	listeners, err := readListeners(process, owned)
+	if err != nil {
+		return err
+	}
+	for _, in := range inbounds {
+		address, err := netip.ParseAddr(in.Listen)
+		if err != nil || in.Port < 1 || in.Port > 65535 {
+			return errors.New("本地代理监听配置无效")
 		}
-		defer response.Body.Close()
-		if response.StatusCode != http.StatusBadRequest && response.StatusCode != http.StatusProxyAuthRequired {
-			return errors.New("HTTP 入口返回非预期响应")
+		endpoint := netip.AddrPortFrom(address.Unmap(), uint16(in.Port))
+		if listeners[endpoint] {
+			continue
 		}
-	case "socks":
-		method := byte(0)
-		if len(in.Users) > 0 {
-			method = 2
+		// Go 在双栈 Linux 上可用 IPv6 通配 socket 承载映射的 IPv4 通配地址。
+		if address.Is4In6() && address.Unmap().IsUnspecified() &&
+			listeners[netip.AddrPortFrom(netip.IPv6Unspecified(), uint16(in.Port))] {
+			continue
 		}
-		if _, err = conn.Write([]byte{5, 1, method}); err != nil {
-			return errors.New("SOCKS5 入口写入失败")
-		}
-		var response [2]byte
-		if _, err = io.ReadFull(conn, response[:]); err != nil || response != [2]byte{5, method} {
-			return errors.New("SOCKS5 入口协商失败")
-		}
-	default:
-		return errors.New("未知代理入口类型")
+		return fmt.Errorf("%s 入口未由客户端核心在配置地址和端口上监听", in.Type)
 	}
 	return nil
+}
+
+func readListeners(process string, owned map[string]bool) (map[netip.AddrPort]bool, error) {
+	listeners := make(map[netip.AddrPort]bool)
+	for _, table := range []string{"tcp", "tcp6"} {
+		file, err := os.Open(filepath.Join(process, "net", table))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return nil, errors.New("无法读取客户端 TCP 监听表")
+		}
+		scanner := bufio.NewScanner(file)
+		for scanner.Scan() {
+			fields := strings.Fields(scanner.Text())
+			if len(fields) < 10 || fields[3] != "0A" || !owned[fields[9]] {
+				continue
+			}
+			if endpoint, ok := procEndpoint(fields[1]); ok {
+				listeners[endpoint] = true
+			}
+		}
+		err = scanner.Err()
+		file.Close()
+		if err != nil {
+			return nil, errors.New("客户端 TCP 监听表读取失败")
+		}
+	}
+	return listeners, nil
+}
+
+func procEndpoint(text string) (netip.AddrPort, bool) {
+	address, portText, ok := strings.Cut(text, ":")
+	if !ok || (len(address) != 8 && len(address) != 32) {
+		return netip.AddrPort{}, false
+	}
+	var raw [16]byte
+	for offset := 0; offset < len(address); offset += 8 {
+		word, err := strconv.ParseUint(address[offset:offset+8], 16, 32)
+		if err != nil {
+			return netip.AddrPort{}, false
+		}
+		binary.NativeEndian.PutUint32(raw[offset/2:], uint32(word))
+	}
+	port, err := strconv.ParseUint(portText, 16, 16)
+	if err != nil || port == 0 {
+		return netip.AddrPort{}, false
+	}
+	ip, ok := netip.AddrFromSlice(raw[:len(address)/2])
+	return netip.AddrPortFrom(ip.Unmap(), uint16(port)), ok
 }
 
 func probe(in proxyInbound, target string) error {
@@ -145,10 +220,10 @@ func run(args []string) error {
 		return errors.New("客户端须同时配置 HTTP 和 SOCKS5 入口")
 	}
 	if args[0] == "health" {
-		if err = health(*httpIn); err != nil {
-			return err
+		if httpIn.Port == socksIn.Port {
+			return errors.New("HTTP 和 SOCKS5 入口端口不能相同")
 		}
-		return health(*socksIn)
+		return health(args[1], []proxyInbound{*httpIn, *socksIn}, "/proc")
 	}
 	target := "https://example.com/"
 	if len(args) == 3 {

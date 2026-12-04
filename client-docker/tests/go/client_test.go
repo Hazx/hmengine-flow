@@ -393,7 +393,7 @@ func TestDockerClientDualTCPEntrances(t *testing.T) {
 	if string(body) != "flow-target" {
 		t.Fatalf("SOCKS5 target: %s", body)
 	}
-	// 健康检查采用的相对 URL 请求必须在本地返回错误响应。
+	// 相对 URL 请求在本地被拒绝；自动健康检查不使用这类主动请求。
 	local, _ := net.DialTimeout("tcp", client.httpAddress, time.Second)
 	defer local.Close()
 	_ = local.SetDeadline(time.Now().Add(time.Second))
@@ -404,7 +404,7 @@ func TestDockerClientDualTCPEntrances(t *testing.T) {
 	}
 	bad.Body.Close()
 	if bad.StatusCode != 400 {
-		t.Fatalf("local health status %d", bad.StatusCode)
+		t.Fatalf("relative URL rejection status %d", bad.StatusCode)
 	}
 }
 

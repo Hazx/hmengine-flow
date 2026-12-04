@@ -201,4 +201,7 @@ if [[ $mode == check ]]; then
     exit 0
 fi
 echo "HMengine-Flow 客户端启动，HTTP ${FLOW_LISTEN}:${FLOW_HTTP_PORT}/TCP，SOCKS5 ${FLOW_LISTEN}:${FLOW_SOCKS_PORT}/TCP。"
+# exec 保留当前 PID，健康检查据此核对核心及其两个监听 socket。
+printf '%s\n' "$$" > "$run_dir/client.pid"
+chmod 0600 "$run_dir/client.pid"
 exec "$core" run -c "$run_dir/config.json"

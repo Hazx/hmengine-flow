@@ -53,6 +53,7 @@ with tempfile.TemporaryDirectory(prefix="hmflow-client-tests-") as directory:
     helper.mkdir()
     shutil.copyfile(CLIENT / "build/tools/flow-check.go", helper / "main.go")
     shutil.copyfile(CLIENT / "tests/go/check_test.go", helper / "main_test.go")
+    shutil.copyfile(CLIENT / "tests/go/health_test.go", helper / "health_test.go")
     env = dict(os.environ, GOTOOLCHAIN="go1.27.4", CGO_ENABLED="0", HM_FLOW_PROJECT=str(CLIENT.parent))
     env.setdefault("GOMAXPROCS", "2")
     if args.require_bbr:
