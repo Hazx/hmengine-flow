@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
-<title>HMengine-Flow</title><link rel="stylesheet" href="style.css"></head>
+<title>HMengine-Flow （核心已停止）</title><link rel="stylesheet" href="style.css"></head>
 <body><aside><div class="brand"><div class="brand-name">HMengine<span>Flow</span></div></div>
 <nav><button data-tab="lines" class="active">线路</button><button data-tab="rules">分流规则</button><button data-tab="settings">设置</button><button data-tab="logs">日志</button></nav>
-<div class="sidebar-bottom"><span id="running-dot" class="dot"></span><span id="running">核心已停止</span><small id="version"></small></div></aside>
+<div class="sidebar-bottom"><small id="version"></small></div></aside>
 <main><header><div><h1 id="title">线路</h1></div></header>
 <div id="message" role="status" hidden></div>
 <section id="tab-lines"><div class="section-heading"><div><h2>我的线路</h2><p>选择线路后，新的代理连接使用该线路。</p></div><div><button id="test-all">测试延迟</button><button id="add-line" class="primary">添加线路</button></div></div><div id="line-list" class="line-list"></div><div id="empty" class="empty">还没有线路。添加服务端地址、密码和证书，即可开始连接。</div>
@@ -31,8 +31,8 @@
 <div class="grid"><label>自定义域名<textarea name="domains" rows="7" placeholder="example.com&#10;=only.example.net"></textarea><small>每行一条；普通域名包含子域名，前缀 = 表示精确匹配。</small></label><label>自定义 IP 范围<textarea name="ips" rows="7" placeholder="192.0.2.0/24&#10;2001:db8::/32"></textarea><small>每行一个 IP 或 CIDR，支持 IPv4 和 IPv6。</small></label></div>
 <div class="grid"><label class="toggle"><input name="autoUpdate" type="checkbox">自动更新规则</label><label>更新间隔（小时）<input name="updateHours" type="number" min="1" max="720"></label></div>
 <p id="rule-status" class="muted"></p><p class="muted">全局模式保留局域网和自定义绕过，不使用中国大陆域名、IP 直连集合。</p><div class="form-actions"><button class="primary" type="submit">保存规则</button></div></form></section>
-<section id="tab-settings" hidden><div class="section-heading"><div class="controls"><select id="mode" aria-label="系统代理"><option value="off">系统代理：关闭</option><option value="rule">系统代理：规则模式</option><option value="global">系统代理：全局模式</option></select><button id="connect" type="button" class="primary">启动</button></div></div>
-<form id="settings-form" class="card"><h2>本机设置</h2><div class="grid"><label>HTTP / SOCKS5 共用端口<input name="port" type="number" min="1" max="65535" required></label><label>TCP DNS 地址<input name="dns" required placeholder="223.5.5.5"></label><label>日志级别<select name="logLevel"><option value="info">info</option><option value="warn" selected>warn</option><option value="error">error</option></select></label></div>
+<section id="tab-settings" hidden><div class="section-heading"><div class="controls"><button id="connect" type="button" class="primary">启动</button></div></div>
+<form id="settings-form" class="card"><h2>本机设置</h2><div class="grid"><label>系统代理<select id="mode" aria-label="系统代理"><option value="off">关闭</option><option value="rule">规则模式</option><option value="global">全局模式</option></select></label><label>HTTP / SOCKS5 共用端口<input name="port" type="number" min="1" max="65535" required></label><label>TCP DNS 地址<input name="dns" required placeholder="223.5.5.5"></label><label>日志级别<select name="logLevel"><option value="info">info</option><option value="warn" selected>warn</option><option value="error">error</option></select></label></div>
 <div class="switch-list"><label class="toggle"><input name="allowLAN" type="checkbox">允许局域网其他设备连入</label><label class="toggle"><input name="autostart" type="checkbox">开机启动（登录后驻留托盘）</label><label class="toggle"><input name="connectOnLaunch" type="checkbox">程序启动后自动连接所选线路</label></div>
 <h3>局域网代理认证</h3><p class="muted">本机回环访问免认证；局域网设备使用以下用户名与密码。</p><div class="grid"><label>用户名（留空关闭）<input name="localUsername" autocomplete="off"></label><label>密码<input name="localPassword" type="password" autocomplete="off"></label></div>
 <p class="muted">每个程序目录独立保存配置。多开时请为各实例设置不同端口。</p><p id="directory" class="path"></p><div class="form-actions"><button class="primary" type="submit">保存设置</button></div></form></section>

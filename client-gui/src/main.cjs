@@ -153,7 +153,7 @@ app.whenReady().then(async () => {
   try { await system.recover(); } catch (err) { log('error', `系统代理恢复失败：${err.message}`); }
   store.save({ ...store.config, autostart: await startup.enabled() });
   const iconPath = path.join(__dirname, '..', 'assets', 'icon.png');
-  win = new BrowserWindow({ width: 1120, height: 800, minWidth: 900, minHeight: 650, title: 'HMengine-Flow', icon: iconPath,
+  win = new BrowserWindow({ width: 1120, height: 800, minWidth: 900, minHeight: 650, title: 'HMengine-Flow （核心已停止）', icon: iconPath,
     show: !process.argv.includes('--background'), backgroundColor: '#f5f7fa',
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true } });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));

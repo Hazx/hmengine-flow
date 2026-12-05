@@ -12,7 +12,7 @@ async function task(fn) {
 function button(label, action, className = '') { const b = document.createElement('button'); b.textContent = label; b.className = className; b.onclick = () => task(action); return b; }
 function render(next, fillForms = false) {
   state = next; const c = state.config;
-  $('running').textContent = state.running ? '核心运行中' : '核心已停止'; $('running-dot').className = 'dot' + (state.running ? ' on' : '');
+  document.title = state.running ? 'HMengine-Flow' : 'HMengine-Flow （核心已停止）';
   $('version').textContent = state.version; $('mode').value = c.systemProxy; $('connect').textContent = state.running ? '停止' : '启动';
   $('directory').textContent = `配置目录：${state.directory}/data`;
   $('log-output').textContent = state.logs.join('\n');

@@ -9,9 +9,7 @@ nav{display:grid;gap:8px;margin-top:28px;flex-shrink:0}
 nav button{text-align:left;border:0;background:none;color:#647087;padding:13px 18px;font-weight:600}
 nav button.active{background:#edf3ff;color:#215ed0}
 .sidebar-bottom{margin-top:auto;color:#7b879b;font-size:12px}
-.sidebar-bottom small{display:block;padding:15px 0 0 17px}
-.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#a0a9b7;margin-right:8px}
-.dot.on{background:#24a17c}
+.sidebar-bottom small{display:block;padding:15px 0 0}
 main{margin-left:210px;padding:30px 38px;width:calc(100% - 210px)}
 header{display:flex;align-items:center;justify-content:space-between;margin-bottom:30px}
 h1{font-size:27px;margin:6px 0 0;letter-spacing:-.6px}
