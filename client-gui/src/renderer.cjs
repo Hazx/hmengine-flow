@@ -13,7 +13,7 @@ function button(label, action, className = '') { const b = document.createElemen
 function render(next, fillForms = false) {
   state = next; const c = state.config;
   document.title = state.running ? 'HMengine-Flow' : 'HMengine-Flow （核心已停止）';
-  $('version').textContent = state.version; $('mode').value = c.systemProxy; $('connect').textContent = state.running ? '停止' : '启动';
+  $('version').textContent = state.version; $('mode').value = c.systemProxy;
   $('directory').textContent = `配置目录：${state.directory}/data`;
   $('log-output').textContent = state.logs.join('\n');
   $('empty').hidden = Boolean(c.lines.length); $('line-list').replaceChildren();
@@ -99,7 +99,16 @@ $('rules-form').onsubmit = event => { event.preventDefault(); task(async () => {
   rules.updateHours = +f.updateHours.value; render(await window.flow.save({ ...state.config, rules }), true); message('规则已保存', true);
 }); };
 $('mode').onchange = () => task(async () => { try { render(await window.flow.mode($('mode').value)); message(''); } catch (err) { $('mode').value = state.config.systemProxy; throw err; } });
-$('connect').onclick = () => task(async () => { render(await window.flow[state.running ? 'stop' : 'start']()); message(''); });
+$('restart-core').onclick = () => task(async () => {
+  const wasRunning = state.running;
+  try {
+    render(await window.flow.restart());
+    message(wasRunning ? '核心已重启' : '核心已启动', true);
+  } catch (err) {
+    try { render(await window.flow.state()); } catch {}
+    throw err;
+  }
+});
 $('test-all').onclick = () => task(async () => { for (const line of state.config.lines) await testLine(line.id); });
 $('update-rules').onclick = () => task(async () => { await window.flow.updateRules(); render(await window.flow.state()); message('规则已更新', true); });
 window.flow.onState(next => render(next));

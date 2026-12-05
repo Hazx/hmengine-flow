@@ -23,7 +23,7 @@ try {
   app.setAppLogsPath(path.join(store.directory, 'logs'));
 } catch (err) { dialog.showErrorBox('无法启动 HMengine-Flow', err.message); app.exit(1); }
 if (!app.requestSingleInstanceLock()) app.exit(0);
-let win, tray, core, rules, system, startup, pendingConfig, quitting = false, queue = Promise.resolve();
+let win, tray, core, rules, system, startup, pendingConfig, quitting = false, restarting = false, queue = Promise.resolve();
 const logs = [];
 const fileLog = store ? new RotatingLog(path.join(store.directory, 'logs')) : null;
 function redact(text) {
@@ -45,6 +45,29 @@ function notify() { refreshTray(); if (win && !win.isDestroyed()) win.webContent
 function showWindow() { if (win) { win.show(); if (win.isMinimized()) win.restore(); win.focus(); } }
 async function start() { if (!core.running) { await core.start(store.config); log('info', '线路核心已启动'); } }
 async function stop() { await system.disable(); await core.stop(); store.save({ ...store.config, systemProxy: 'off' }); notify(); }
+async function restartCore() {
+  const config = store.config;
+  const wasRunning = core.running;
+  let released = false;
+  restarting = true;
+  try {
+    await system.disable();
+    released = true;
+    await core.stop();
+    notify();
+    await core.start(config);
+    if (!core.running || !core.child) throw new Error('核心在重启过程中已退出');
+    if (config.systemProxy !== 'off') await system.enable(config.port, config.rules.bypassLAN);
+    if (!core.running || !core.child) throw new Error('核心在重启过程中已退出');
+    log('info', wasRunning ? '线路核心已重启' : '线路核心已启动');
+  } catch (err) {
+    if (released) {
+      try { await system.disable(); await core.stop(); }
+      catch (restoreError) { throw new Error(`重启核心失败：${err.message}；恢复失败：${restoreError.message}`); }
+    }
+    throw err;
+  } finally { restarting = false; notify(); }
+}
 async function setMode(mode) {
   if (!['off', 'rule', 'global'].includes(mode)) throw new Error('代理模式无效');
   const old = store.config; const next = validate({ ...old, systemProxy: mode, routingMode: mode === 'off' ? old.routingMode : mode });
@@ -122,7 +145,7 @@ async function updateRules() { const result = await rules.update(async () => { i
 function bindIPC() {
   const handlers = {
     state: () => state(), save: value => saveConfig(value), start: async () => { await start(); notify(); return state(); },
-    stop: async () => { await stop(); return state(); }, select,
+    stop: async () => { await stop(); return state(); }, restart: async () => { await restartCore(); return state(); }, select,
     mode: async mode => { await setMode(mode); return state(); },
     latency: async id => { if (!store.config.lines.some(l => l.id === id)) throw new Error('线路不存在'); await start(); return core.latency(id); },
     updateRules,
@@ -168,7 +191,7 @@ app.whenReady().then(async () => {
   bindIPC(); refreshTray(); await win.loadFile(path.join(__dirname, 'index.html'));
   if (store.migrationNotice) dialog.showMessageBox(win, { type: 'info', title: 'HMengine-Flow', message: '请检查统一的上游 HTTP 代理设置', detail: store.migrationNotice }).catch(() => {});
   core.on('exit', ({ deliberate }) => {
-    if (deliberate) return;
+    if (deliberate || restarting) return;
     action(async () => { await system.disable(); if (store.config.systemProxy !== 'off') store.save({ ...store.config, systemProxy: 'off' }); notify(); });
   });
   if (store.config.connectOnLaunch && store.config.selected) {

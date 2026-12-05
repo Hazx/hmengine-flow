@@ -87,6 +87,13 @@ async function setup(t){
 test('核心进程通过 IPC 就绪、选择线路、测延迟并重载',async t=>{
  const {core,c,directory}=await setup(t);await core.start(c);assert.equal(core.running,true);await core.select(c.selected);assert.equal(JSON.parse(fs.readFileSync(path.join(directory,'selected.json'),'utf8')).name,c.selected);assert.equal(await core.latency(c.selected),47);await core.reload(c);const exited=once(core,'exit');await core.stop();assert.equal((await exited)[0].deliberate,true);assert.equal(core.running,false);
 });
+
+test('停止完成后可在原端口重新启动核心子进程',async t=>{
+ const {core,c}=await setup(t);await core.start(c);const first=core.child.pid;
+ await core.stop();assert.equal(core.child,null);assert.equal(core.running,false);
+ await core.start(c);assert.notEqual(core.child.pid,first);assert.equal(core.running,true);
+ assert.equal(await core.latency(c.selected),47);
+});
 test('启动校验失败时返回具体原因，且不启动运行核心',async t=>{
  const {core,c}=await setup(t);let calls=0;
  core.spawnProcess=(_binary,args,options)=>{
