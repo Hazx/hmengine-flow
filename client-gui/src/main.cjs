@@ -145,6 +145,7 @@ app.on('before-quit', event => {
   action(async () => { await system?.disable(); await core?.stop(); await fileLog?.close(); quitting = true; tray?.destroy(); app.quit(); });
 });
 app.whenReady().then(async () => {
+  Menu.setApplicationMenu(null);
   core = new Core({ directory: store.directory, resources, log });
   system = new SystemProxy(store.directory, core.key);
   startup = new Autostart(core.key, process.execPath);
