@@ -26,7 +26,7 @@
 <label class="toggle"><input name="bypassIPs" type="checkbox">启用自定义 IP 范围绕过</label>
 <label class="toggle"><input name="cnDomain" type="checkbox">绕过中国大陆域名</label>
 <label class="toggle"><input name="cnIP" type="checkbox">绕过中国大陆 IP</label></div>
-<div class="grid"><label>自定义域名<textarea name="domains" rows="7" placeholder="example.com&#10;=only.example.net"></textarea><small>每行一条；普通域名包含子域名，前缀 = 表示精确匹配。</small></label><label>自定义 IP 范围<textarea name="ips" rows="7" placeholder="192.0.2.0/24&#10;2001:db8::/32"></textarea><small>每行一个 IP 或 CIDR，支持 IPv4 和 IPv6。</small></label></div>
+<div class="grid"><label>自定义域名绕过<textarea name="domains" rows="7"></textarea><small>每行一条；普通域名包含子域名，前缀 = 表示精确匹配。</small></label><label>自定义 IP 范围绕过<textarea name="ips" rows="7"></textarea><small>每行一个 IP 或 CIDR，支持 IPv4 和 IPv6。</small></label></div>
 <div class="grid"><label class="toggle"><input name="autoUpdate" type="checkbox">自动更新规则</label><label>更新间隔（小时）<input name="updateHours" type="number" min="1" max="720"></label></div>
 <p id="rule-status" class="muted"></p><p class="muted">全局模式保留局域网和自定义绕过，不使用中国大陆域名、IP 直连集合。</p><div class="form-actions"><button class="primary" type="submit">保存规则</button></div></form></section>
 <section id="tab-settings" hidden><div class="section-heading"><div class="controls"><button id="connect" type="button" class="primary">启动</button></div></div>
