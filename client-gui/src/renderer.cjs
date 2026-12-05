@@ -20,7 +20,7 @@ function render(next, fillForms = false) {
   for (const line of c.lines) {
     const row = document.createElement('div'); row.className = 'line' + (c.selected === line.id ? ' selected' : '');
     const description = document.createElement('div'); const title = document.createElement('h3'); title.textContent = line.name;
-    const host = document.createElement('p'); host.textContent = `${line.host}:${line.port}${line.upstream.enabled ? ' · HTTP 代理接入' : ''}`;
+    const host = document.createElement('p'); host.textContent = `${line.host}:${line.port}${c.upstream.enabled ? ' · HTTP 代理接入' : ''}`;
     description.append(title, host);
     const actions = document.createElement('div'); actions.className = 'line-actions';
     const latency = document.createElement('span'); latency.className = 'latency'; latency.textContent = latencies.get(line.id) || '—';
@@ -38,6 +38,9 @@ function render(next, fillForms = false) {
     const settings = $('settings-form');
     for (const k of ['port','dns','logLevel','localUsername','localPassword']) settings.elements[k].value = c[k];
     for (const k of ['allowLAN','autostart','connectOnLaunch']) settings.elements[k].checked = c[k];
+    settings.elements.upstreamEnabled.checked = c.upstream.enabled;
+    for (const [key, field] of [['host','upstreamHost'],['port','upstreamPort'],['username','upstreamUsername'],['password','upstreamPassword']]) settings.elements[field].value = c.upstream[key];
+    upstreamFields();
     const rules = $('rules-form');
     for (const k of ['bypassLAN','bypassDomains','bypassIPs','cnDomain','cnIP','autoUpdate']) rules.elements[k].checked = c.rules[k];
     rules.elements.updateHours.value = c.rules.updateHours;
@@ -54,12 +57,15 @@ async function editLine(line) {
   editing = line?.id || await window.flow.newID(); certificate = line?.certificate || '';
   const form = $('line-editor'); form.reset();
   for (const k of ['name','host','port','password','sni','trust','pin']) if (line && line[k] !== undefined) form.elements[k].value = line[k];
-  form.elements.upstreamEnabled.checked = line?.upstream.enabled || false;
-  for (const [key, target] of [['host','upstreamHost'],['port','upstreamPort'],['username','upstreamUsername'],['password','upstreamPassword']]) if (line) form.elements[target].value = line.upstream[key];
   $('editor-title').textContent = line ? '编辑线路' : '添加线路'; $('cert-summary').textContent = certificate ? '已导入证书' : '未导入证书';
   form.hidden = false; trustFields(); form.scrollIntoView({ behavior: 'smooth', block:'start' });
 }
-function trustFields() { const f = $('line-editor'); $('certificate-fields').hidden = f.elements.trust.value !== 'certificate'; $('pin-fields').hidden = f.elements.trust.value !== 'pin'; $('upstream-fields').hidden = !f.elements.upstreamEnabled.checked; }
+function trustFields() { const f = $('line-editor'); $('certificate-fields').hidden = f.elements.trust.value !== 'certificate'; $('pin-fields').hidden = f.elements.trust.value !== 'pin'; }
+function upstreamFields() {
+  const enabled = $('settings-form').elements.upstreamEnabled.checked;
+  $('upstream-fields').hidden = !enabled;
+  for (const input of $('upstream-fields').querySelectorAll('input')) input.disabled = !enabled;
+}
 for (const nav of document.querySelectorAll('[data-tab]')) nav.onclick = () => {
   for (const x of document.querySelectorAll('[data-tab]')) x.classList.toggle('active', x === nav);
   for (const x of ['lines','rules','settings','logs']) $('tab-' + x).hidden = x !== nav.dataset.tab;
@@ -69,13 +75,12 @@ for (const nav of document.querySelectorAll('[data-tab]')) nav.onclick = () => {
 $('add-line').onclick = () => task(() => editLine(null));
 $('cancel-line').onclick = () => { $('line-editor').hidden = true; editing = null; };
 $('line-editor').elements.trust.onchange = trustFields;
-$('line-editor').elements.upstreamEnabled.onchange = trustFields;
+$('settings-form').elements.upstreamEnabled.onchange = upstreamFields;
 $('import-cert').onclick = () => task(async () => { const result = await window.flow.importCertificate(); if (result) { certificate = result.pem; $('line-editor').elements.pin.value = result.pin; if (!$('line-editor').elements.sni.value && result.serverName) $('line-editor').elements.sni.value = result.serverName; $('cert-summary').textContent = result.subject; } });
 $('line-editor').onsubmit = event => { event.preventDefault(); task(async () => {
   const f = $('line-editor').elements;
   const line = { id: editing, name:f.name.value.trim(), host:f.host.value.trim(), port:+f.port.value, password:f.password.value,
-    sni:f.sni.value.trim(), trust:f.trust.value, certificate, pin:f.pin.value.trim(),
-    upstream:{ enabled:f.upstreamEnabled.checked, host:f.upstreamHost.value.trim(), port:+f.upstreamPort.value, username:f.upstreamUsername.value, password:f.upstreamPassword.value } };
+    sni:f.sni.value.trim(), trust:f.trust.value, certificate, pin:f.pin.value.trim() };
   const lines = state.config.lines.filter(l => l.id !== editing); lines.push(line);
   render(await window.flow.save({ ...state.config, lines, selected:state.config.selected || editing }));
   $('line-editor').hidden = true; message('线路已保存', true);
@@ -84,6 +89,7 @@ $('settings-form').onsubmit = event => { event.preventDefault(); task(async () =
   const f = $('settings-form').elements; const next = { ...state.config };
   for (const k of ['allowLAN','autostart','connectOnLaunch']) next[k] = f[k].checked;
   for (const k of ['dns','logLevel','localUsername','localPassword']) next[k] = f[k].value;
+  next.upstream = { enabled:f.upstreamEnabled.checked, host:f.upstreamHost.value.trim(), port:+f.upstreamPort.value, username:f.upstreamUsername.value, password:f.upstreamPassword.value };
   next.port = +f.port.value; render(await window.flow.save(next), true); message('设置已保存', true);
 }); };
 $('rules-form').onsubmit = event => { event.preventDefault(); task(async () => {

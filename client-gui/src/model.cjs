@@ -8,13 +8,37 @@ const RULE_SOURCES = Object.freeze({
 });
 const LAN_IPS = ['0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16', '172.16.0.0/12', '192.168.0.0/16', '::/128', '::1/128', 'fc00::/7', 'fe80::/10'];
 function defaults() {
-  return { schema: 1, port: 2079, allowLAN: false, localUsername: '', localPassword: '',
+  return { schema: 2, port: 2079, allowLAN: false, localUsername: '', localPassword: '',
     systemProxy: 'off', routingMode: 'rule', autostart: false, connectOnLaunch: false,
     logLevel: 'warn', selected: '', lines: [], dns: '223.5.5.5',
+    upstream: { enabled: false, host: '', port: 8080, username: '', password: '' },
     rules: { bypassLAN: true, bypassDomains: true, bypassIPs: true, cnDomain: true, cnIP: true,
       domains: [], ips: [], autoUpdate: true, updateHours: 24 } };
 }
 function check(ok, message) { if (!ok) throw new Error(message); }
+function upstream(raw = {}) {
+  check(raw && typeof raw === 'object' && !Array.isArray(raw), '上游代理配置无效');
+  const value = { ...defaults().upstream, ...raw };
+  check(typeof value.enabled === 'boolean', '上游代理开关无效');
+  check(typeof value.host === 'string', '上游代理地址无效');
+  check(typeof value.username === 'string', '上游用户名无效');
+  check(typeof value.password === 'string', '上游密码无效');
+  if (value.enabled) {
+    value.host = hostname(value.host); port(value.port, '上游代理端口');
+    check(!/[\r\n:]/.test(value.username), '上游用户名无效');
+    check(!/[\r\n]/.test(value.password), '上游密码无效');
+  }
+  return Object.fromEntries(Object.keys(defaults().upstream).map(key => [key, value[key]]));
+}
+function migrateLegacy(input) {
+  check(input && (input.schema === undefined || input.schema === 1), '不支持此配置版本');
+  const lines = input.lines === undefined ? [] : input.lines;
+  check(Array.isArray(lines), '线路配置无效');
+  const selected = lines.find(line => line.id === input.selected) || lines[0];
+  const common = upstream(selected?.upstream);
+  const conflict = lines.some(line => JSON.stringify(upstream(line.upstream)) !== JSON.stringify(common));
+  return { config: validate({ ...input, lines, schema: 2, upstream: common }), conflict };
+}
 function port(value, label) { check(Number.isInteger(value) && value > 0 && value <= 65535, `${label}必须为 1～65535 的整数`); return value; }
 function hostname(value) {
   check(typeof value === 'string' && value.length <= 253 && value.length > 0 && !/[\s\x00-\x1f\x7f]/.test(value), '地址不能为空或包含空白控制字符');
@@ -42,7 +66,8 @@ function validate(input) {
   const base = defaults();
   const c = { ...base, ...input, rules: { ...base.rules, ...input.rules } };
   for (const key of ['allowLAN', 'autostart', 'connectOnLaunch']) check(typeof c[key] === 'boolean', `${key} 必须为布尔值`);
-  check(c.schema === 1, '不支持此配置版本'); port(c.port, '监听端口');
+  check(c.schema === 2, '不支持此配置版本'); port(c.port, '监听端口');
+  c.upstream = upstream(c.upstream);
   check(['off', 'rule', 'global'].includes(c.systemProxy), '系统代理模式无效');
   check(['rule', 'global'].includes(c.routingMode), '分流模式无效');
   check(['info', 'warn', 'error'].includes(c.logLevel), '日志级别无效');
@@ -52,7 +77,7 @@ function validate(input) {
   check(Array.isArray(c.lines) && c.lines.length <= 200, '最多保存 200 条线路');
   const ids = new Set();
   c.lines = c.lines.map(raw => {
-    const l = { ...raw, upstream: { enabled: false, host: '', port: 8080, username: '', password: '', ...raw.upstream } };
+    const l = { ...raw };
     check(typeof l.id === 'string' && /^[a-f0-9-]{16,64}$/.test(l.id) && !ids.has(l.id), '线路标识无效或重复'); ids.add(l.id);
     check(typeof l.name === 'string' && l.name.trim().length > 0 && l.name.length <= 80, '线路名称长度须为 1～80');
     l.host = hostname(l.host); port(l.port, '服务端口');
@@ -61,12 +86,6 @@ function validate(input) {
     check(['certificate', 'system', 'pin'].includes(l.trust), 'TLS 信任方式无效');
     if (l.trust === 'certificate') { check(typeof l.certificate === 'string' && l.certificate.length < 131072, '请导入服务器证书'); new X509Certificate(l.certificate); }
     if (l.trust === 'pin') check(typeof l.pin === 'string' && /^[A-Za-z0-9+/]{43}=$/.test(l.pin) && Buffer.from(l.pin, 'base64').length === 32, '公钥指纹必须是 Base64 编码的 SHA-256 SPKI');
-    check(typeof l.upstream.enabled === 'boolean', '上游代理开关无效');
-    if (l.upstream.enabled) {
-      l.upstream.host = hostname(l.upstream.host); port(l.upstream.port, '上游代理端口');
-      check(typeof l.upstream.username === 'string' && !/[\r\n:]/.test(l.upstream.username), '上游用户名无效');
-      check(typeof l.upstream.password === 'string' && !/[\r\n]/.test(l.upstream.password), '上游密码无效');
-    }
     return l;
   });
   check(!c.selected || ids.has(c.selected), '选中的线路不存在');
@@ -78,7 +97,7 @@ function validate(input) {
   // 只保存公开配置结构，不接收渲染器传入的文件路径或控制地址。
   const clean = Object.fromEntries(Object.keys(base).map(k => [k, c[k]]));
   clean.rules = Object.fromEntries(Object.keys(base.rules).map(k => [k, c.rules[k]]));
-  clean.lines = c.lines.map(l => Object.fromEntries(['id', 'name', 'host', 'port', 'password', 'sni', 'trust', 'certificate', 'pin', 'upstream'].map(k => [k, l[k]])));
+  clean.lines = c.lines.map(l => Object.fromEntries(['id', 'name', 'host', 'port', 'password', 'sni', 'trust', 'certificate', 'pin'].map(k => [k, l[k]])));
   return clean;
 }
 function instanceKey(directory) { return createHash('sha256').update(directory).digest('hex').slice(0, 20); }
@@ -87,14 +106,14 @@ function makeCore(c, endpoint, rulesDirectory, selection = c.selected) {
   check(c.lines.length && c.lines.some(l => l.id === selection), '请先配置并选择一条线路');
   const path = require('node:path');
   const proxies = [];
+  if (c.upstream.enabled) proxies.push({ name: 'UPSTREAM', type: 'http', server: c.upstream.host, port: c.upstream.port,
+    username: c.upstream.username, password: c.upstream.password, tls: false });
   for (const l of c.lines) {
-    if (l.upstream.enabled) proxies.push({ name: `up-${l.id}`, type: 'http', server: l.upstream.host, port: l.upstream.port,
-      username: l.upstream.username, password: l.upstream.password, tls: false });
     proxies.push({ name: l.id, type: 'anytls', server: l.host, port: l.port, password: l.password, udp: true,
       sni: l.sni, alpn: ['http/1.1'], 'skip-cert-verify': false, 'hmflow-min-tls': true,
       ...(l.trust === 'certificate' ? { 'hmflow-root-pem': l.certificate } : {}),
       ...(l.trust === 'pin' ? { 'hmflow-spki': l.pin } : {}),
-      ...(l.upstream.enabled ? { 'dialer-proxy': `up-${l.id}` } : {}) });
+      ...(c.upstream.enabled ? { 'dialer-proxy': 'UPSTREAM' } : {}) });
   }
   const rules = [];
   if (c.rules.bypassLAN) {
@@ -111,8 +130,7 @@ function makeCore(c, endpoint, rulesDirectory, selection = c.selected) {
   }
   rules.push('MATCH,FLOW');
   const dnsHost = net.isIP(c.dns) === 6 ? `[${c.dns}]` : c.dns;
-  const selectedLine = c.lines.find(l => l.id === selection);
-  const bootstrap = `tcp://${dnsHost}:53${selectedLine.upstream.enabled && net.isIP(selectedLine.upstream.host) ? '#up-' + selection : ''}`;
+  const bootstrap = `tcp://${dnsHost}:53${c.upstream.enabled && net.isIP(c.upstream.host) ? '#UPSTREAM' : ''}`;
   return { 'mixed-port': c.port, 'allow-lan': c.allowLAN, 'bind-address': c.allowLAN ? '*' : '127.0.0.1',
     authentication: c.localUsername ? [`${c.localUsername}:${c.localPassword}`] : [],
     // 局域网认证与系统代理共存，本机回环不要求认证。
@@ -126,4 +144,4 @@ function makeCore(c, endpoint, rulesDirectory, selection = c.selected) {
     proxies, 'proxy-groups': [{ name: 'FLOW', type: 'select', proxies: [selection, ...c.lines.map(l => l.id).filter(id => id !== selection)] }],
     'rule-providers': providers, rules };
 }
-module.exports = { defaults, validate, makeCore, instanceKey, domainRule, cidr, RULE_SOURCES, LAN_IPS };
+module.exports = { defaults, validate, migrateLegacy, makeCore, instanceKey, domainRule, cidr, RULE_SOURCES, LAN_IPS };

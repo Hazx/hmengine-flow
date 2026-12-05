@@ -14,14 +14,14 @@ function checker(script) {
 }
 
 test('配置检查读取双流诊断，脱敏原文和 JSON 转义密码并保留错误原因', async()=> {
- const config={localPassword:'local-credential',lines:[{password:'line-credential',certificate:'PEM\ncertificate',
-  upstream:{password:'parent-"credential'}}]};
+ const config={localPassword:'local-credential',upstream:{password:'parent-"credential'},
+  lines:[{password:'line-credential',certificate:'PEM\ncertificate'}]};
  const details='\x1b[31minvalid log-level\x1b[0m 中文🙂\n'+JSON.stringify(config)+'\n'+config.lines[0].certificate;
  const script=`process.stdout.write('stdout diagnostic\\n');const b=Buffer.from(${JSON.stringify(details)});for(let i=0;i<b.length;i+=2)process.stderr.write(b.subarray(i,i+2));process.exitCode=1;`;
  await assert.rejects(checker(script).checkConfig('config.json',config),err=>{
   assert.match(err.message,/invalid log-level/);assert.match(err.message,/中文🙂/);assert.match(err.message,/stdout diagnostic/);
   assert.match(err.message,/退出码 1/);assert.match(err.message,/隐藏/);assert.ok(!err.message.includes('\x1b'));
-  for(const secret of [config.localPassword,config.lines[0].password,config.lines[0].upstream.password,config.lines[0].certificate]) {
+  for(const secret of [config.localPassword,config.lines[0].password,config.upstream.password,config.lines[0].certificate]) {
    assert.ok(!err.message.includes(secret));assert.ok(!err.message.includes(JSON.stringify(secret).slice(1,-1)));
   }
   return true;
@@ -81,7 +81,7 @@ async function setup(t){
  const core=new Core({directory,resources:directory,log:()=>{},spawnProcess:(_binary,args,options)=>spawn(process.execPath,[path.join(__dirname,'fake-core.cjs'),...args],options)});core.binary=process.execPath;
  t.after(()=>core.stop());
  const c=defaults(); const port=net.createServer();port.listen(0,'127.0.0.1');await once(port,'listening');c.port=port.address().port;await new Promise(r=>port.close(r));
- c.lines=[{id:'12345678-1234-1234-1234-123456789012',name:'test',host:'203.0.113.1',port:8443,password:'secret',trust:'system',upstream:{enabled:false}}];c.selected=c.lines[0].id;
+ c.lines=[{id:'12345678-1234-1234-1234-123456789012',name:'test',host:'203.0.113.1',port:8443,password:'secret',trust:'system'}];c.selected=c.lines[0].id;
  return {core,c,directory};
 }
 test('核心进程通过 IPC 就绪、选择线路、测延迟并重载',async t=>{

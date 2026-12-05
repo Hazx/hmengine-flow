@@ -17,8 +17,6 @@
 <label>证书信任方式<select name="trust"><option value="certificate">导入服务器证书</option><option value="system">系统受信任证书</option><option value="pin">固定公钥 SHA-256（SPKI）</option></select></label>
 </div><div id="certificate-fields"><button id="import-cert" type="button">导入 PEM 证书</button><span id="cert-summary" class="muted">未导入证书</span></div>
 <label id="pin-fields" hidden>公钥指纹<input name="pin" placeholder="Base64 编码的 SHA-256 SPKI"><small>此模式只验证公钥，不校验证书链、名称及有效期。</small></label>
-<label class="toggle"><input name="upstreamEnabled" type="checkbox">通过上游 HTTP 正向代理连接</label>
-<div id="upstream-fields" class="grid" hidden><label>HTTP 代理地址<input name="upstreamHost" placeholder="IP 或域名"></label><label>HTTP 代理端口<input name="upstreamPort" type="number" min="1" max="65535" value="8080"></label><label>代理用户名（可选）<input name="upstreamUsername" autocomplete="off"></label><label>代理密码（可选）<input name="upstreamPassword" type="password" autocomplete="off"></label></div>
 <div class="form-actions"><button type="button" id="cancel-line">取消</button><button type="submit" class="primary">保存线路</button></div></form>
 </section>
 <section id="tab-rules" hidden><div class="section-heading"><div><h2>自动分流</h2><p>命中绕过规则时直连，其他目标使用当前线路。</p></div><button id="update-rules">立即更新规则</button></div>
@@ -34,6 +32,8 @@
 <section id="tab-settings" hidden><div class="section-heading"><div class="controls"><button id="connect" type="button" class="primary">启动</button></div></div>
 <form id="settings-form" class="card"><h2>本机设置</h2><div class="grid"><label>系统代理<select id="mode" aria-label="系统代理"><option value="off">关闭</option><option value="rule">规则模式</option><option value="global">全局模式</option></select></label><label>HTTP / SOCKS5 共用端口<input name="port" type="number" min="1" max="65535" required></label><label>TCP DNS 地址<input name="dns" required placeholder="223.5.5.5"></label><label>日志级别<select name="logLevel"><option value="info">info</option><option value="warn" selected>warn</option><option value="error">error</option></select></label></div>
 <div class="switch-list"><label class="toggle"><input name="allowLAN" type="checkbox">允许局域网其他设备连入</label><label class="toggle"><input name="autostart" type="checkbox">开机启动（登录后驻留托盘）</label><label class="toggle"><input name="connectOnLaunch" type="checkbox">程序启动后自动连接所选线路</label></div>
+<h3>上游 HTTP 代理</h3><label class="toggle"><input name="upstreamEnabled" type="checkbox">通过上游 HTTP 正向代理连接</label>
+<div id="upstream-fields" class="grid" hidden><label>HTTP 代理地址<input name="upstreamHost" placeholder="IP 或域名"></label><label>HTTP 代理端口<input name="upstreamPort" type="number" min="1" max="65535" value="8080"></label><label>代理用户名（可选）<input name="upstreamUsername" autocomplete="off"></label><label>代理密码（可选）<input name="upstreamPassword" type="password" autocomplete="off"></label></div>
 <h3>局域网代理认证</h3><p class="muted">本机回环访问免认证；局域网设备使用以下用户名与密码。</p><div class="grid"><label>用户名（留空关闭）<input name="localUsername" autocomplete="off"></label><label>密码<input name="localPassword" type="password" autocomplete="off"></label></div>
 <p class="muted">每个程序目录独立保存配置。多开时请为各实例设置不同端口。</p><p id="directory" class="path"></p><div class="form-actions"><button class="primary" type="submit">保存设置</button></div></form></section>
 <section id="tab-logs" hidden><div class="section-heading"><div><h2>运行日志</h2><p>显示最近 500 条日志；data/logs 下的 client.log 和 client.log.1 每份最多 25MB。</p></div></div><pre id="log-output" class="card"></pre></section>

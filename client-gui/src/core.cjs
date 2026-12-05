@@ -125,7 +125,7 @@ class Core extends EventEmitter {
 }
 function checkDetails(output, config) {
   let text = ['stderr', 'stdout'].map(name => Buffer.concat(output[name]).toString('utf8')).filter(Boolean).join('\n');
-  const secrets = [config.localPassword, ...(config.lines || []).flatMap(line => [line.password, line.upstream?.password, line.certificate])];
+  const secrets = [config.localPassword, config.upstream?.password, ...(config.lines || []).flatMap(line => [line.password, line.certificate])];
   const variants = [...new Set(secrets.filter(value => typeof value === 'string' && value).flatMap(value => [value, JSON.stringify(value).slice(1, -1)]))];
   for (const value of variants.sort((a, b) => b.length - a.length)) text = text.split(value).join('[隐藏]');
   return stripVTControlCharacters(text).replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '').trim().slice(0, 4096);

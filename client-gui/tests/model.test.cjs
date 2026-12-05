@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { defaults, validate, makeCore, cidr, domainRule, instanceKey } = require('../src/model.cjs');
 function config() {
   const c = defaults();
-  c.lines = [{ id: '12345678-1234-1234-1234-123456789012', name: '美国线路', host: '203.0.113.1', port: 8443, password: 'secret', sni: 'server.example', trust: 'system', upstream: { enabled: false } }];
+  c.lines = [{ id: '12345678-1234-1234-1234-123456789012', name: '美国线路', host: '203.0.113.1', port: 8443, password: 'secret', sni: 'server.example', trust: 'system' }];
   c.selected = c.lines[0].id; return c;
 }
 test('默认单个混合端口、关闭局域网、不开 TCP 管理或 DNS 端口', () => {
@@ -28,9 +28,9 @@ test('各类绕过规则可独立关闭', () => {
   assert.deepEqual(makeCore(c,'pipe','/rules').rules,['MATCH,FLOW']);
 });
 test('AnyTLS 经 HTTP CONNECT，TLS 不接受任意证书', () => {
-  const c=config(); Object.assign(c.lines[0].upstream,{enabled:true,host:'127.0.0.1',port:8080,username:'user',password:'pass'});
+  const c=config(); Object.assign(c.upstream,{enabled:true,host:'127.0.0.1',port:8080,username:'user',password:'pass'});
   const m=makeCore(c,'pipe','/rules'); const any=m.proxies.find(p=>p.type==='anytls');
-  assert.equal(any['dialer-proxy'],`up-${c.selected}`); assert.equal(any['skip-cert-verify'],false); assert.equal(any['hmflow-min-tls'],true); assert.deepEqual(any.alpn,['http/1.1']); assert.equal(any.udp,true);
+  assert.equal(any['dialer-proxy'],'UPSTREAM'); assert.equal(any['skip-cert-verify'],false); assert.equal(any['hmflow-min-tls'],true); assert.deepEqual(any.alpn,['http/1.1']); assert.equal(any.udp,true);
 });
 test('公钥固定不会误用证书指纹字段', () => {
   const c=config(); c.lines[0].trust='pin'; c.lines[0].pin=Buffer.alloc(32,1).toString('base64');
@@ -57,6 +57,39 @@ test('界面 warn 转换为 mihomo warning，保存配置及其他等级保持�
     assert.equal(validate(c).logLevel, ui);
     assert.equal(c.logLevel, ui);
   }
+});
+
+test('统一上游默认关闭，所有线路共用一个节点，切换线路不改变引导代理', () => {
+  const c=config(); assert.deepEqual(c.upstream,{enabled:false,host:'',port:8080,username:'',password:''});
+  c.lines.push({...c.lines[0],id:'22345678-1234-1234-1234-123456789012',host:'server.example'});
+  Object.assign(c.upstream,{enabled:true,host:'192.0.2.10',port:3128,username:'user',password:'upstream-pass'});
+  for(const selected of c.lines.map(l=>l.id)) {
+    const core=makeCore(c,'pipe','/rules',selected);
+    assert.equal(core.proxies.filter(p=>p.type==='http').length,1);
+    for(const proxy of core.proxies.filter(p=>p.type==='anytls')) assert.equal(proxy['dialer-proxy'],'UPSTREAM');
+    assert.deepEqual(core.dns['proxy-server-nameserver'],['tcp://223.5.5.5:53#UPSTREAM']);
+    assert.equal(core['proxy-groups'][0].proxies[0],selected);
+  }
+  c.upstream.enabled=false;const direct=makeCore(c,'pipe','/rules');
+  assert.equal(direct.proxies.some(p=>p.type==='http'),false);
+  assert.ok(direct.proxies.every(p=>p['dialer-proxy']===undefined));
+  assert.deepEqual(direct.dns['proxy-server-nameserver'],['tcp://223.5.5.5:53']);
+  c.upstream.enabled=true;c.upstream.host='proxy.example';
+  assert.deepEqual(makeCore(c,'pipe','/rules').dns['proxy-server-nameserver'],['tcp://223.5.5.5:53']);
+  c.upstream.host='2001:db8::10';
+  assert.deepEqual(makeCore(c,'pipe','/rules').dns['proxy-server-nameserver'],['tcp://223.5.5.5:53#UPSTREAM']);
+});
+
+test('上游参数校验并清理线路内旧字段，不接收未知全局字段', () => {
+  const c=config();c.upstream.enabled=true;c.upstream.host='proxy.example';
+  c.upstream.path='/arbitrary';c.lines[0].upstream={enabled:true,password:'ignored'};
+  const clean=validate(c);assert.equal(clean.lines[0].upstream,undefined);assert.equal(clean.upstream.path,undefined);
+  for(const changes of [{host:'http://proxy.example'},{port:0},{username:'bad:name'},{password:'bad\npass'},{enabled:'true'}]) {
+    assert.throws(()=>validate({...c,upstream:{...c.upstream,...changes}}));
+  }
+  assert.throws(()=>validate({...c,schema:99}));
+  const disabled={enabled:false,host:'http://incomplete',port:0,username:'incomplete:name',password:'incomplete\npassword'};
+  assert.deepEqual(validate({...c,upstream:disabled}).upstream,disabled);
 });
 
 module.exports={config};

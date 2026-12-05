@@ -23,13 +23,15 @@ try {
   app.setAppLogsPath(path.join(store.directory, 'logs'));
 } catch (err) { dialog.showErrorBox('无法启动 HMengine-Flow', err.message); app.exit(1); }
 if (!app.requestSingleInstanceLock()) app.exit(0);
-let win, tray, core, rules, system, startup, quitting = false, queue = Promise.resolve();
+let win, tray, core, rules, system, startup, pendingConfig, quitting = false, queue = Promise.resolve();
 const logs = [];
 const fileLog = store ? new RotatingLog(path.join(store.directory, 'logs')) : null;
 function redact(text) {
-  let result = String(text).replace(/(password|authorization|hmflow-root-pem)\s*[:=]\s*[^,\s]+/gi, '$1=[隐藏]');
-  if (store) for (const secret of [store.config.localPassword, ...store.config.lines.flatMap(l => [l.password, l.upstream.password])].filter(Boolean)) result = result.split(secret).join('[隐藏]');
-  return result.slice(0, 8192);
+  let result = String(text);
+  const secrets = [store?.config, pendingConfig].filter(Boolean).flatMap(c => [c.localPassword, c.upstream.password, ...c.lines.map(l => l.password)]).filter(Boolean);
+  const variants = [...new Set(secrets.flatMap(value => [value, JSON.stringify(value).slice(1, -1)]))];
+  for (const secret of variants.sort((a, b) => b.length - a.length)) result = result.split(secret).join('[隐藏]');
+  return result.replace(/(password|authorization|hmflow-root-pem)\s*[:=]\s*[^,\s]+/gi, '$1=[隐藏]').slice(0, 8192);
 }
 function log(level, message) {
   if (store && ((level === 'info' && store.config.logLevel !== 'info') || (level === 'warn' && store.config.logLevel === 'error'))) return;
@@ -59,6 +61,7 @@ async function saveConfig(raw) {
   const previous = store.config; const next = validate(raw);
   const wasRunning = core.running;
   const changedStartup = next.autostart !== await startup.enabled();
+  pendingConfig = next;
   try {
     if (core.running) await core.reload(next);
     if (next.systemProxy === 'off') await system.disable();
@@ -73,8 +76,8 @@ async function saveConfig(raw) {
     } catch (rollbackError) { log('error', `系统代理恢复失败：${rollbackError.message}`); }
     if (!wasRunning && core.running) try { await core.stop(); } catch {}
     if (changedStartup) try { await startup.set(previous.autostart); } catch {}
-    throw err;
-  }
+    throw new Error(redact(err.message));
+  } finally { pendingConfig = null; }
 }
 async function select(id) {
   if (!store.config.lines.some(l => l.id === id)) throw new Error('线路不存在');
@@ -163,6 +166,7 @@ app.whenReady().then(async () => {
   tray = new Tray(nativeImage.createFromPath(iconPath).resize({ width: 20, height: 20 }));
   tray.on('double-click', showWindow); tray.on('click', showWindow);
   bindIPC(); refreshTray(); await win.loadFile(path.join(__dirname, 'index.html'));
+  if (store.migrationNotice) dialog.showMessageBox(win, { type: 'info', title: 'HMengine-Flow', message: '请检查统一的上游 HTTP 代理设置', detail: store.migrationNotice }).catch(() => {});
   core.on('exit', ({ deliberate }) => {
     if (deliberate) return;
     action(async () => { await system.disable(); if (store.config.systemProxy !== 'off') store.save({ ...store.config, systemProxy: 'off' }); notify(); });
