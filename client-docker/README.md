@@ -192,6 +192,21 @@ docker exec hmengine-flow-client /flow_client/bin/client.sh probe https://你的
 
 默认发送 HEAD 到 `https://example.com/`，不跟随重定向。代理认证、连接错误或 5xx 状态导致检查失败。容器命令 `check` 只生成并校验配置；`version` 输出内核版本。
 
+只检查客户端到 HMengine-Flow 服务端的链路时，可使用已认证隧道内的专用端点，服务端须包含此功能并开启 `FLOW_LATENCY_ENABLED`：
+
+```shell
+docker exec hmengine-flow-client /flow_client/bin/client.sh probe http://latency.hmengine-flow.invalid/ping
+```
+
+该端点直接在服务端进程内返回，不经服务端 DNS 或外部出站，也不需要映射新端口。可在应用所在机器经 HTTP 或 SOCKS5 入口检查响应，`curl` 由应用机器提供：
+
+```shell
+curl --head --proxy http://127.0.0.1:2079 http://latency.hmengine-flow.invalid/ping
+curl --head --proxy socks5h://127.0.0.1:2080 http://latency.hmengine-flow.invalid/ping
+```
+
+正常响应为 `204`，并包含 `X-HMengine-Flow-Probe: 1`。本地启用认证时增加 `--proxy-user '本地用户名:本地密码'`。该地址是 AnyTLS 隧道内的保留目的地，不能通过直接访问服务端公网 HTTP/HTTPS 地址调用；健康检查仍为原有被动监听检查。
+
 ## BBRv3 拥塞控制
 
 `FLOW_TCP_CONGESTION` 默认 `bbr`，为本程序指定的 TCP socket 选择并回查算法；`system` 不设置此选项，沿用系统默认。默认创建容器示例要求运行节点支持 bbr；需要沿用系统默认时增加 `-e FLOW_TCP_CONGESTION=system`。

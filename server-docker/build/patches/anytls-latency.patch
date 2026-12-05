@@ -1,0 +1,62 @@
+--- a/option/anytls.go
++++ b/option/anytls.go
+@@ -10,6 +10,7 @@
+ type AnyTLSInboundOptions struct {
+ 	ListenOptions
+ 	InboundTLSOptionsContainer
++	LatencyProbe bool `json:"latency_probe,omitempty"`
+ 	S3Fallback *AnyTLSS3FallbackOptions `json:"s3_fallback,omitempty"`
+ 	Users         []AnyTLSUser               `json:"users,omitempty"`
+ 	PaddingScheme badoption.Listable[string] `json:"padding_scheme,omitempty"`
+--- a/protocol/anytls/inbound.go
++++ b/protocol/anytls/inbound.go
+@@ -7,6 +7,7 @@
+ 	"time"
+ 
+ 	"github.com/sagernet/sing-box/internal/hmflowfallback"
++	"github.com/sagernet/sing-box/internal/hmflowlatency"
+ 
+ 	"github.com/sagernet/sing-box/adapter"
+ 	"github.com/sagernet/sing-box/adapter/inbound"
+@@ -39,6 +40,7 @@
+ 	listener  *listener.Listener
+ 	service   *anytls.Service
+ 	fallback  *hmflowfallback.Server
++	latency   *hmflowlatency.Server
+ }
+ 
+ func NewInbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.AnyTLSInboundOptions) (adapter.Inbound, error) {
+@@ -54,6 +56,13 @@
+ 			return nil, err
+ 		}
+ 		inbound.tlsConfig = tlsConfig
++	}
++
++	if options.LatencyProbe {
++		if inbound.tlsConfig == nil {
++			return nil, E.New("latency probe requires TLS")
++		}
++		inbound.latency = hmflowlatency.New()
+ 	}
+ 
+ 	paddingScheme := padding.DefaultPaddingScheme
+@@ -111,6 +120,9 @@
+ 		h.fallback.Start()
+ 		scope.Add(h.fallback.Close)
+ 	}
++	if h.latency != nil {
++		scope.Add(h.latency.Close)
++	}
+ 	err := h.listener.Start()
+ 	if err != nil {
+ 		return err
+@@ -140,6 +152,9 @@
+ type inboundHandler Inbound
+ 
+ func (h *inboundHandler) NewConnectionEx(ctx context.Context, conn net.Conn, source M.Socksaddr, destination M.Socksaddr, onClose N.CloseHandlerFunc) {
++	if h.handleLatency(ctx, conn, destination, onClose) {
++		return
++	}
+ 	var metadata adapter.InboundContext
+ 	metadata.Inbound = h.Tag()
+ 	metadata.InboundType = h.Type()

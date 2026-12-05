@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""为 AnyTLS 添加独立证书根、SPKI 固定和最低 TLS 版本配置。"""
+"""添加 AnyTLS 证书信任、最低 TLS、进程监护和内部测速隔离。"""
 import pathlib
 import sys
 
@@ -33,5 +33,23 @@ replace('main.go', 'func main() {', '''func main() {
     if os.Getenv("HMFLOW_PARENT_WATCH") == "1" {
         go func() { _, _ = io.Copy(io.Discard, os.Stdin); os.Exit(0) }()
     }''')
+# 内部测速只验证认证后的服务端端点，不更新节点业务健康状态。
+replace('adapter/adapter.go', 'defaultHistoriesNum = 10', '''defaultHistoriesNum = 10
+    hmflowLatencyURL = "http://latency.hmengine-flow.invalid/ping"''')
+replace('adapter/adapter.go', '\tdefer func() {\n\t\talive := err == nil', '''\tdefer func() {
+        if url == hmflowLatencyURL { return }
+\t\talive := err == nil''')
+replace('adapter/adapter.go', '\t_ = resp.Body.Close()\n\n\tif unifiedDelay {', '''\t_ = resp.Body.Close()
+
+    if url == hmflowLatencyURL {
+        if resp.StatusCode != http.StatusNoContent || resp.Header.Get("X-HMengine-Flow-Probe") != "1" {
+            return 0, fmt.Errorf("HMFlow: latency endpoint unavailable (HTTP %d)", resp.StatusCode)
+        }
+        t = uint16(time.Since(start) / time.Millisecond)
+        if t == 0 { t = 1 }
+        return
+    }
+
+\tif unifiedDelay {''')
 with (root / 'transport/vmess/hmflow_tls.go').open('w', encoding='utf-8', newline='\n') as output:
     output.write((pathlib.Path(__file__).parent / 'hmflow_tls.go').read_text(encoding='utf-8'))

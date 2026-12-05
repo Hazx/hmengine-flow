@@ -39,6 +39,13 @@ with tempfile.TemporaryDirectory(prefix="hmflow-fallback-tests-") as work:
     shutil.copytree(SERVER / "build/src/hmflowfallback", helper)
     shutil.copyfile(SERVER / "build/src/hmengine_s3.go", target / "protocol/anytls/hmengine_s3.go")
     shutil.copyfile(SERVER / "build/src/hmengine_udp.go", target / "protocol/anytls/hmengine_udp.go")
+    latency_patch = SERVER / "build/patches/anytls-latency.patch"
+    subprocess.run(["git", "apply", "--check", str(latency_patch)], cwd=target, check=True)
+    subprocess.run(["git", "apply", str(latency_patch)], cwd=target, check=True)
+    shutil.copytree(SERVER / "build/src/hmflowlatency", target / "internal/hmflowlatency")
+    shutil.copyfile(SERVER / "build/src/hmengine_latency.go", target / "protocol/anytls/hmengine_latency.go")
+    shutil.copyfile(SERVER / "tests/go/latency_test.go", target / "internal/hmflowlatency/latency_test.go")
+    shutil.copyfile(SERVER / "tests/go/latency_integration_test.go", target / "protocol/anytls/hmengine_latency_test.go")
     shutil.copyfile(SERVER / "tests/go/fallback_test.go", helper / "fallback_test.go")
     shutil.copyfile(SERVER / "tests/go/anytls_integration_test.go", target / "protocol/anytls/hmengine_s3_test.go")
     shutil.copyfile(SERVER / "tests/go/udp_guard_test.go", target / "protocol/anytls/hmengine_udp_test.go")
@@ -50,4 +57,4 @@ with tempfile.TemporaryDirectory(prefix="hmflow-fallback-tests-") as work:
         env["HM_FLOW_REQUIRE_BBR"] = "1"
     subprocess.run(["go", "test", "-p=2", "-mod=readonly", "-count=1", "-timeout=60s",
                     "./common/hmflowtcp", "./common/dialer", "./common/listener",
-                    "./internal/hmflowfallback", "./protocol/anytls"], cwd=target, env=env, check=True)
+                    "./internal/hmflowfallback", "./internal/hmflowlatency", "./protocol/anytls"], cwd=target, env=env, check=True)

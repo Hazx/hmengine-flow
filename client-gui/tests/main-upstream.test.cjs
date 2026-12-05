@@ -66,3 +66,24 @@ test('核心停止时只保存统一配置，切换线路保留同一上游', as
   await vm.runInContext('select(target)',h.context);
   assert.deepEqual(h.selected,[line.id]);assert.equal(h.store.config.upstream.host,'new.example');
 });
+
+test('测速非当前线路不改变选择、系统代理或运行核心', async()=>{
+  const h=setup(),original=h.store.config.selected;
+  const line={...h.store.config.lines[0],id:'22345678-1234-1234-1234-123456789012'};
+  h.store.save({...h.store.config,lines:[...h.store.config.lines,line]});
+  const handlers=new Map(),sender={mainFrame:{},send(){}};
+  h.context.ipcMain={handle:(name,handler)=>handlers.set(name,handler)};
+  h.context.windowFixture={webContents:sender,isDestroyed:()=>false};
+  h.context.updateRules=async()=>{};
+  const calls=[];h.core.latency=async id=>{calls.push(id);return 29;};
+  h.context.system={enable:async()=>assert.fail('system proxy changed'),disable:async()=>assert.fail('system proxy changed')};
+  vm.runInContext('win=windowFixture;'+source.slice(source.indexOf('function bindIPC()'),source.indexOf("app.on('second-instance'")),h.context);
+  vm.runInContext('bindIPC()',h.context);
+  const event={sender,senderFrame:sender.mainFrame};
+  const result=await handlers.get('flow:latency')(event,line.id);
+  assert.equal(result.ok,true);assert.equal(result.value,29);assert.deepEqual(calls,[line.id]);
+  assert.equal(h.store.config.selected,original);assert.deepEqual(h.selected,[]);assert.equal(h.core.running,true);
+  h.core.latency=async()=>{throw new Error('fixture probe failed');};
+  assert.equal((await handlers.get('flow:latency')(event,line.id)).ok,false);
+  assert.equal(h.store.config.selected,original);assert.equal(h.core.running,true);
+});

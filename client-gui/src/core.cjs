@@ -30,7 +30,7 @@ class Core extends EventEmitter {
         headers: body ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } : {} }, res => {
         let text = ''; res.setEncoding('utf8');
         res.on('data', part => { text += part; if (text.length > 4 * 1024 * 1024) req.destroy(new Error('核心响应过大')); });
-        res.on('end', () => { if (res.statusCode >= 400) return reject(new Error(`核心接口失败：HTTP ${res.statusCode}`));
+        res.on('end', () => { if (res.statusCode >= 400) return reject(Object.assign(new Error(`核心接口失败：HTTP ${res.statusCode}`), { statusCode: res.statusCode }));
           try { resolve(text ? JSON.parse(text) : null); } catch { reject(new Error('核心响应格式错误')); } });
       });
       req.setTimeout(timeout, () => req.destroy(new Error('核心请求超时'))); req.on('error', reject); req.end(body);
@@ -119,8 +119,17 @@ class Core extends EventEmitter {
   }
   async select(id) { await this.request('PUT', '/proxies/FLOW', { name: id }); }
   async latency(id) {
-    const result = await this.request('GET', `/proxies/${encodeURIComponent(id)}/delay?timeout=8000&url=${encodeURIComponent('https://www.gstatic.com/generate_204')}`, undefined, 10000);
-    return result.delay;
+    try {
+      const target = 'http://latency.hmengine-flow.invalid/ping';
+      const result = await this.request('GET', `/proxies/${encodeURIComponent(id)}/delay?timeout=8000&expected=204&url=${encodeURIComponent(target)}`, undefined, 10000);
+      if (!Number.isInteger(result?.delay) || result.delay < 1 || result.delay > 65535) throw new Error('服务端测速响应无效');
+      return result.delay;
+    } catch (err) {
+      if (err.statusCode === 503) throw new Error('服务端测速端点不可用（HTTP 503），请确认服务端已更新并开启 FLOW_LATENCY_ENABLED，且线路认证成功');
+      if (err.statusCode === 504 || err.message === '核心请求超时') throw new Error('服务端测速超时，正在使用的线路保持不变');
+      if (err.statusCode === 404) throw new Error('测速线路不存在，请刷新线路列表');
+      throw err;
+    }
   }
 }
 function checkDetails(output, config) {

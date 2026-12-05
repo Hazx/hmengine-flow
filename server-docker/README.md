@@ -14,7 +14,7 @@
 
 # 组件版本
 
-- sing-box：`1.14.7`，源码提交 `36c518d82febfc36a2ce65ab5557ab14948e9afa`，附加 HMengine-Flow TCP 拥塞控制、S3 回落及 UDP 逐包目标检查
+- sing-box：`1.14.7`，源码提交 `36c518d82febfc36a2ce65ab5557ab14948e9afa`，附加 HMengine-Flow TCP 拥塞控制、S3 回落、隧道内测速及 UDP 逐包目标检查
 - Go 编译工具链：`1.27.4`，官方 Linux 发行包按 SHA-256 校验
 - 编译环境和最终运行环境基础镜像：`ubuntu:resolute-20261123`
 - APT 源：清华大学镜像站，amd64 使用 `ubuntu`，arm64 使用 `ubuntu-ports`
@@ -86,6 +86,7 @@ FLOW_TLS_CERT | PEM 格式证书链路径 | 文件路径 | `/flow_server/certs/f
 FLOW_TLS_KEY | PEM 格式未加密私钥路径 | 文件路径 | `/flow_server/certs/privkey.pem`
 FLOW_TLS_MIN_VERSION | 最低 TLS 版本 | `1.2` / `1.3` | `1.3`
 FLOW_FALLBACK_ENABLED | 认证失败的 S3 风格 HTTPS 回落 | `true` / `false` | `true`
+FLOW_LATENCY_ENABLED | 仅供已认证 AnyTLS 隧道访问的服务端测速端点 | `true` / `false` | `true`
 FLOW_UDP_ENABLED | 接受 AnyTLS TCP 隧道内封装的 UDP 请求 | `true` / `false` | `true`
 FLOW_DNS_SERVER | 支持 TCP 查询的 DNS 服务器 IP | IP 地址，不接受域名 | `223.5.5.5`
 FLOW_DNS_PORT | TCP DNS 端口 | `1`~`65535` | `53`
@@ -111,6 +112,16 @@ TZ | 日志时区 | 系统时区名称 | `Asia/Shanghai`
 
 TLS 握手完成后，合法 AnyTLS 认证继续代理；认证失败的 HTTP 请求会通过同端口 HTTPS 返回类 S3 的 XML 错误响应。
 
+## 隧道内测速
+
+`http://latency.hmengine-flow.invalid/ping` 是保留的内部 HTTP 端点，仅在 TLS 和 AnyTLS 认证成功后可访问。服务端在普通 DNS 解析和目标路由前识别该目的地，直接返回带 `X-HMengine-Flow-Probe: 1` 的 `204`，不连接其他服务器。
+
+端点复用现有 AnyTLS TCP 端口，不创建额外网络监听；URL 中的 HTTP/80 仅用于隧道内请求，外层仍由 TLS 加密。不需要解析这个保留域名、配置 hosts 或映射容器 80 端口。直接请求公网 HTTPS `/ping` 仍按认证失败回落处理，不会获得测速响应；原有私网及保留地址限制保持不变。
+
+`FLOW_LATENCY_ENABLED=false` 时拒绝内部测速目的地，普通代理连接继续工作；此开关与 S3 回落开关独立。测速仅处理 `GET`/`HEAD /ping`，不接收请求体，最多同时处理 32 条测速子流，请求头上限约 4 KiB，单条处理上限 5 秒。超限或失败仅结束对应测速子流。
+
+桌面客户端测量到此端点的实际往返耗时，不包含服务端再访问第三方网站的耗时。新版测速需要配套更新服务端；更新顺序建议先服务端、再桌面客户端。
+
 ## 服务端默认参数
 
 参数名 | 参数值
@@ -128,6 +139,7 @@ UDP 目标转发 | 默认开启，通过 AnyTLS TCP 隧道承载 UoT；`FLOW_UDP
 默认证书 | 首次生成的随机自签证书，后续复用
 TLS ALPN | `http/1.1`；本版回落不宣称支持 HTTP/2
 认证失败回落 | 同端口 HTTPS，S3 风格 403 XML 响应
+服务端测速 | 默认开启，仅认证隧道内访问，无额外监听端口
 日志输出 | stdout / stderr，不在镜像内累计日志文件
 健康检查 | 每 30 秒只读核对核心进程及其 TCP 监听 socket，不建立探测连接
 
@@ -245,7 +257,7 @@ bash build.sh 8
 
 ## 编译参数
 
-内核从固定 tag 获取源码，验证对应 Git 提交，依次检查并应用 `build/patches/tcp-congestion.patch` 和 `build/patches/anytls-s3-fallback.patch`，再加入 `build/src/` 中的拥塞控制、回落及 UDP 逐包检查源码。Go 官方工具链包验证固定 SHA-256。构建时启用 Go 模块校验，不使用 `latest` 获取内核或工具链。构建节点不需要具备 BBR 支持。
+内核从固定 tag 获取源码，验证对应 Git 提交，依次检查并应用 `build/patches/tcp-congestion.patch`、`build/patches/anytls-s3-fallback.patch` 和 `build/patches/anytls-latency.patch`，再加入 `build/src/` 中的拥塞控制、回落、内部测速及 UDP 逐包检查源码。Go 官方工具链包验证固定 SHA-256。构建时启用 Go 模块校验，不使用 `latest` 获取内核或工具链。构建节点不需要具备 BBR 支持。
 
 ```shell
 CGO_ENABLED=0 GOTOOLCHAIN=local \
@@ -287,7 +299,7 @@ python3 tests/test_healthcheck.py
 
 健康检查专项测试覆盖 proc 快照中的监听地址、端口、状态、socket 归属、进程身份及配置路径，并使用真实 TLS 监听复现空连接引起的 EOF，检查被动健康检查不建立连接。原生 `/proc` 集成用例需要内核提供 TCP socket 表；缺少此能力时明确跳过该用例。
 
-如已有通过本项目构建流程制作的带补丁 sing-box，可额外执行真实内核配置检查，节点须能选择默认的 bbr；原版内核不认识新增的 `s3_fallback` 和 `tcp_congestion_control` 配置：
+如已有通过本项目构建流程制作的带补丁 sing-box，可额外执行真实内核配置检查，节点须能选择默认的 bbr；原版内核不认识新增的 `s3_fallback`、`latency_probe` 和 `tcp_congestion_control` 配置：
 
 ```shell
 python3 tests/test_server.py --core /path/to/sing-box
@@ -300,7 +312,7 @@ git clone --depth 1 --branch v1.14.7 https://github.com/SagerNet/sing-box.git /t
 GOMAXPROCS=2 python3 tests/check_fallback.py --source /tmp/sing-box-tests
 ```
 
-脚本验证源码提交，复制到临时目录后应用补丁，用锁定的 Go 1.27.4 执行测试，不修改传入的工作区、不构建 Docker 镜像。测试覆盖浏览器及其他请求的 S3 XML 响应、随机请求标识、HEAD、连接生命周期、认证首包超时清理、强制 TLS，以及同一个本地 TLS 监听上的未授权 HTTPS 回落和合法 AnyTLS 转发，并检查自签证书信任行为。
+脚本验证源码提交，复制到临时目录后应用补丁，用锁定的 Go 1.27.4 执行测试，不修改传入的工作区、不构建 Docker 镜像。测试覆盖浏览器及其他请求的 S3 XML 响应、随机请求标识、HEAD、连接生命周期、认证首包超时清理、强制 TLS，以及同一个本地 TLS 监听上的未授权 HTTPS 回落和合法 AnyTLS 转发，并检查自签证书信任行为。测速专项覆盖认证隔离、端点关闭、请求限额、超时及与 TCP/UoT 通信并行。
 
 ## 部署检查
 

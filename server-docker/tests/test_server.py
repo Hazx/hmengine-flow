@@ -112,6 +112,16 @@ esac
         self.assertEqual(cfg["route"]["rules"][0], {"network": "udp", "action": "reject"})
         self.start(self.env(FLOW_PASSWORD="test", FLOW_UDP_ENABLED="invalid"), ok=False)
 
+    def test_private_latency_switch(self):
+        cfg = self.start(self.env(FLOW_PASSWORD="test"))
+        self.assertTrue(cfg["inbounds"][0]["latency_probe"])
+        cfg = self.start(self.env(FLOW_PASSWORD="test", FLOW_LATENCY_ENABLED="false"))
+        self.assertFalse(cfg["inbounds"][0]["latency_probe"])
+        cfg = self.start(self.env(FLOW_PASSWORD="test", FLOW_FALLBACK_ENABLED="false"))
+        self.assertTrue(cfg["inbounds"][0]["latency_probe"])
+        self.assertNotIn("s3_fallback", cfg["inbounds"][0])
+        self.start(self.env(FLOW_PASSWORD="test", FLOW_LATENCY_ENABLED="invalid"), ok=False)
+
     def test_system_congestion_mode(self):
         cfg = self.start(self.env(FLOW_PASSWORD="test", FLOW_TCP_CONGESTION="system"))
         self.assertNotIn("tcp_congestion_control", cfg["inbounds"][0])

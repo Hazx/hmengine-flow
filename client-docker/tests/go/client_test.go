@@ -217,8 +217,9 @@ func newFlowFixture(t *testing.T, congestion ...string) *flowFixture {
 	data, _ := stdjson.Marshal(map[string]any{
 		"tcp_congestion_control": algorithm,
 		"listen":                 "127.0.0.1", "listen_port": port, "users": []map[string]string{{"name": "test", "password": "remote-password"}},
-		"tls":         map[string]any{"enabled": true, "min_version": "1.3", "alpn": []string{"http/1.1"}, "certificate": []string{string(certPEM)}, "key": []string{string(keyPEM)}},
-		"s3_fallback": map[string]any{"enabled": true, "host_id": strings.Repeat("a", 64)},
+		"tls":           map[string]any{"enabled": true, "min_version": "1.3", "alpn": []string{"http/1.1"}, "certificate": []string{string(certPEM)}, "key": []string{string(keyPEM)}},
+		"s3_fallback":   map[string]any{"enabled": true, "host_id": strings.Repeat("a", 64)},
+		"latency_probe": true,
 	})
 	var options option.AnyTLSInboundOptions
 	if err = stdjson.Unmarshal(data, &options); err != nil {
@@ -375,6 +376,47 @@ func socksConnection(t *testing.T, client *runningClient, command byte, destinat
 	}
 	t.Cleanup(func() { conn.Close() })
 	return conn, response.Bind
+}
+
+func TestDockerClientPrivateLatencyEndpoint(t *testing.T) {
+	for _, parent := range []bool{false, true} {
+		t.Run(fmt.Sprint(parent), func(t *testing.T) {
+			fixture := newFlowFixture(t)
+			overrides := map[string]string{}
+			if parent {
+				host, port, _ := connectProxy(t, fixture, false)
+				overrides["FLOW_UPSTREAM_HTTP_SERVER"] = host
+				overrides["FLOW_UPSTREAM_HTTP_PORT"] = strconv.Itoa(port)
+				overrides["FLOW_SERVER"] = "server.test"
+			}
+			client := startFlowClient(t, fixture, overrides)
+			transport := &http.Transport{Proxy: http.ProxyURL(&url.URL{Scheme: "http", Host: client.httpAddress}), DisableKeepAlives: true}
+			defer transport.CloseIdleConnections()
+			response, err := (&http.Client{Transport: transport, Timeout: 3 * time.Second}).Head("http://latency.hmengine-flow.invalid/ping")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if response.StatusCode != 204 || response.Header.Get("X-HMengine-Flow-Probe") != "1" {
+				t.Fatal("HTTP entry did not reach internal probe")
+			}
+			response.Body.Close()
+			conn, _ := socksConnection(t, client, socks5.CommandConnect, M.ParseSocksaddrHostPort("latency.hmengine-flow.invalid", 80), "", "")
+			_, err = io.WriteString(conn, "HEAD /ping HTTP/1.1\r\nHost: latency.hmengine-flow.invalid\r\n\r\n")
+			if err != nil {
+				t.Fatal(err)
+			}
+			response, err = http.ReadResponse(bufio.NewReader(conn), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if response.StatusCode != 204 || response.Header.Get("X-HMengine-Flow-Probe") != "1" {
+				t.Fatal("SOCKS entry did not reach internal probe")
+			}
+			response.Body.Close()
+			conn.Close()
+			throughHTTP(t, client, fixture, "http://ordinary.example/", "", "", true)
+		})
+	}
 }
 
 func TestDockerClientDualTCPEntrances(t *testing.T) {

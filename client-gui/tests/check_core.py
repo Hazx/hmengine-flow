@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""在锁定源码副本中应用补丁并运行 TLS 验证测试。"""
+"""在锁定源码副本中应用补丁并运行 TLS 和内部测速验证。"""
 import argparse
 import json
 import pathlib
@@ -21,4 +21,7 @@ with tempfile.TemporaryDirectory(prefix='hmflow-core-test-') as temp:
     work=pathlib.Path(temp)/'mihomo'; shutil.copytree(args.source,work,ignore=shutil.ignore_patterns('.git'))
     subprocess.run(['python3',str(module/'build/patch-core.py'),str(work)],check=True)
     shutil.copyfile(module/'tests/hmflow_tls_test.go',work/'transport/vmess/hmflow_tls_test.go')
+    shutil.copyfile(module/'tests/hmflow_latency_test.go',work/'adapter/hmflow_latency_test.go')
     subprocess.run([args.go,'test','-p','2','-count=1','-run','TestHMFlow','./transport/vmess'],cwd=work,check=True)
+    # 直接测试实际 adapter.go，避免解析器导入与测速无关的全部出站协议。
+    subprocess.run([args.go,'test','-p','2','-count=1','-run','TestHMFlow','adapter/adapter.go','adapter/hmflow_latency_test.go'],cwd=work,check=True)

@@ -10,5 +10,7 @@
 !build/src/*.go
 !build/src/hmflowfallback/
 !build/src/hmflowfallback/*.go
+!build/src/hmflowlatency/
+!build/src/hmflowlatency/*.go
 !build/src/hmflowtcp/
 !build/src/hmflowtcp/*.go

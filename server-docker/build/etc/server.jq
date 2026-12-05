@@ -11,6 +11,7 @@
   inbounds: [{
     type: "anytls", tag: "anytls-in", listen: env.FLOW_LISTEN,
     listen_port: (env.FLOW_PORT | tonumber), users: $users[0],
+    latency_probe: (env.FLOW_LATENCY_ENABLED == "true"),
     tls: {enabled: true, min_version: env.FLOW_TLS_MIN_VERSION,
           alpn: ["http/1.1"],
           certificate_path: env.FLOW_TLS_CERT, key_path: env.FLOW_TLS_KEY}

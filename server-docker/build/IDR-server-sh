@@ -33,6 +33,7 @@ export FLOW_TLS_MODE=${FLOW_TLS_MODE-self_signed}
 export FLOW_TLS_VALID_DAYS=${FLOW_TLS_VALID_DAYS-365}
 export FLOW_TLS_COUNTRY=${FLOW_TLS_COUNTRY-random}
 export FLOW_FALLBACK_ENABLED=${FLOW_FALLBACK_ENABLED-true}
+export FLOW_LATENCY_ENABLED=${FLOW_LATENCY_ENABLED-true}
 export FLOW_UDP_ENABLED=${FLOW_UDP_ENABLED-true}
 export FLOW_TLS_MIN_VERSION=${FLOW_TLS_MIN_VERSION-1.3}
 export FLOW_LOG_LEVEL=${FLOW_LOG_LEVEL-warn}
@@ -90,6 +91,7 @@ case "$FLOW_LOG_LEVEL" in info|warn|error) ;; *) die "FLOW_LOG_LEVEL 仅支持 i
 [[ $FLOW_TCP_CONGESTION == bbr || $FLOW_TCP_CONGESTION == system ]] || die "FLOW_TCP_CONGESTION 仅支持 bbr、system。"
 [[ $TZ != /* && $TZ != *..* && -f /usr/share/zoneinfo/$TZ ]] || die "无效的 TZ 时区。"
 [[ $FLOW_FALLBACK_ENABLED == true || $FLOW_FALLBACK_ENABLED == false ]] || die "FLOW_FALLBACK_ENABLED 仅支持 true、false。"
+[[ $FLOW_LATENCY_ENABLED == true || $FLOW_LATENCY_ENABLED == false ]] || die "FLOW_LATENCY_ENABLED 仅支持 true、false。"
 [[ $FLOW_UDP_ENABLED == true || $FLOW_UDP_ENABLED == false ]] || die "FLOW_UDP_ENABLED 仅支持 true、false。"
 case "$FLOW_TLS_MODE" in
     self_signed) export FLOW_TLS_IDENTITY_FILE="$(dirname -- "$FLOW_TLS_CERT")/identity.json" ;;
