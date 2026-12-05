@@ -43,7 +43,7 @@ cat > /build/licenses/SOURCE.txt <<EOF
 HMengine-Flow 1.0-r0
 mihomo ${versions[0]}: https://github.com/MetaCubeX/mihomo/tree/${versions[1]}
 The included mihomo core is modified for per-AnyTLS certificate roots, SPKI pinning, TLS 1.3 and parent-stdin lifetime monitoring.
-The corresponding source additions and transformation script are included here and in client-gui/build.
+The corresponding source additions and transformation script are reproduced in THIRD-PARTY-NOTICES.txt and supplied in client-gui/build.
 Electron ${versions[2]}: https://github.com/electron/electron
 Rules: https://github.com/MetaCubeX/meta-rules-dat
 EOF

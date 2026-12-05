@@ -77,6 +77,44 @@ def make_zip(directory, output):
                 archive.writestr(info, file.read_bytes())
 
 
+def write_notices(source, output, extra):
+    """合并许可及修改材料；按原始字节去重，保留文件到内容块的索引。"""
+    source, output = pathlib.Path(source), pathlib.Path(output)
+    required = ('mihomo.LICENSE', 'Go.LICENSE', 'SOURCE.txt', 'modules.txt', 'hmflow_tls.go', 'patch-core.py')
+    if not source.is_dir() or any(not (source / name).is_file() for name in required):
+        raise ValueError('核心许可与源码材料不完整')
+    entries = {}
+    for file in sorted(source.rglob('*')):
+        if file.is_symlink():
+            raise ValueError('许可材料不能包含符号链接')
+        if file.is_file():
+            entries[file.relative_to(source).as_posix()] = file.read_bytes()
+    for name, file in extra.items():
+        if name in entries:
+            raise ValueError(f'许可材料名称重复：{name}')
+        entries[name] = pathlib.Path(file).read_bytes()
+
+    groups = {}
+    for name, data in sorted(entries.items()):
+        groups.setdefault(data, []).append(name)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with output.open('wb') as target:
+        target.write(b'HMengine-Flow: third-party notices and source materials\n'
+                     b'Identical byte content appears once; the index retains every original file name.\n'
+                     b'Original Electron license files remain with the Electron runtime.\n\nIndex\n-----\n')
+        for number, names in enumerate(groups.values(), 1):
+            for name in names:
+                target.write(f'{name}\t->\t{number:04d}\n'.encode('utf-8'))
+        target.write(b'\nContent blocks\n--------------\n')
+        for number, (data, names) in enumerate(groups.items(), 1):
+            header = (f'\n===== BEGIN {number:04d} =====\nFiles:\n' +
+                      ''.join(f'  {name}\n' for name in names) +
+                      f'Bytes: {len(data)}\nSHA-256: {hashlib.sha256(data).hexdigest()}\n\n')
+            target.write(header.encode('utf-8'))
+            target.write(data)
+            target.write(f'\n===== END {number:04d} =====\n'.encode('ascii'))
+
+
 def package(target, arch):
     if target not in ('windows', 'linux', 'macos') or arch not in ('amd64', 'arm64'):
         raise ValueError('构建目标无效')
@@ -135,8 +173,6 @@ def package(target, arch):
     for suffix in ('png', 'ico', 'icns'):
         shutil.copy2(assets / f'icon.{suffix}', application / 'assets' / f'icon.{suffix}')
     shutil.copytree('/build/core', resources / 'core')
-    shutil.copytree('/build/licenses', directory / 'licenses')
-    shutil.copy2(ROOT / 'LICENSE', directory / 'licenses/HMengine-Flow.LICENSE')
     shutil.copy2(ROOT / 'README.md', directory / 'README.md')
     snapshot = resources / 'rules'
     snapshot.mkdir()
@@ -147,7 +183,11 @@ def package(target, arch):
         # 构建和运行共用同一套规则校验器。
         subprocess.run(['node', '-e', 'const fs=require("node:fs"); require("./src/rules.cjs").validateRules(process.argv[1],fs.readFileSync(process.argv[2],"utf8"));', key, str(dest)], cwd=ROOT, check=True)
         metadata[key] = {'url':url, 'sha256':hashlib.sha256(dest.read_bytes()).hexdigest()}
-    fetch('https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/master/LICENSE', directory / 'licenses/rules.LICENSE')
+    rules_license = work / 'rules.LICENSE'
+    fetch('https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/master/LICENSE', rules_license)
+    write_notices('/build/licenses', directory / 'THIRD-PARTY-NOTICES.txt', {
+        'HMengine-Flow.LICENSE': ROOT / 'LICENSE', 'rules.LICENSE': rules_license,
+    })
     (resources / 'components.json').write_text(json.dumps({**versions, 'target':f'{target}/{arch}', 'ruleSnapshot':metadata}, indent=2))
     if target == 'macos':
         subprocess.run(['rcodesign', 'sign', '--entitlements-xml-path', f'main:{HERE / "mac-entitlements.plist"}', str(app)], check=True)

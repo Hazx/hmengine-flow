@@ -56,7 +56,6 @@ small,.muted{color:#8793a7;font-size:12px;line-height:1.6}
 #message.success{background:#edf9f3;border-color:#b7dfca;color:#276648}
 .path{overflow-wrap:anywhere;color:#7b879b;font-family:monospace;font-size:11px}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:550px;overflow:auto;font-size:11px;line-height:1.8;color:#607087}
-footer{font-size:11px;color:#a0a9b8;margin-top:35px}
 button:focus-visible{outline:2px solid #79a2ed;outline-offset:2px}
 [hidden]{display:none!important}
 :root .line>div:first-child{min-width:0}
