@@ -19,7 +19,7 @@
 <label id="pin-fields" hidden>公钥指纹<input name="pin" placeholder="Base64 编码的 SHA-256 SPKI"><small>此模式只验证公钥，不校验证书链、名称及有效期。</small></label>
 <div class="form-actions"><button type="button" id="cancel-line">取消</button><button type="submit" class="primary">保存线路</button></div></form>
 </section>
-<section id="tab-rules" hidden><div class="section-heading"><div><h2>自动分流</h2><p>命中绕过规则时直连，其他目标使用当前线路。</p></div><button id="update-rules">立即更新规则</button></div>
+<section id="tab-rules" hidden><div class="section-heading"><div><h2>自动分流</h2><p>命中绕过规则时直连，其他目标使用当前线路。</p></div></div>
 <form id="rules-form" class="card"><div class="switch-list">
 <label class="toggle"><input name="bypassLAN" type="checkbox">绕过本机和局域网</label>
 <label class="toggle"><input name="bypassDomains" type="checkbox">启用自定义域名绕过</label>
@@ -27,7 +27,7 @@
 <label class="toggle"><input name="cnDomain" type="checkbox">绕过中国大陆域名</label>
 <label class="toggle"><input name="cnIP" type="checkbox">绕过中国大陆 IP</label></div>
 <div class="grid"><label>自定义域名绕过<textarea name="domains" rows="7"></textarea><small>每行一条；普通域名包含子域名，前缀 = 表示精确匹配。</small></label><label>自定义 IP 范围绕过<textarea name="ips" rows="7"></textarea><small>每行一个 IP 或 CIDR，支持 IPv4 和 IPv6。</small></label></div>
-<div class="grid"><label class="toggle"><input name="autoUpdate" type="checkbox">自动更新规则</label><label>更新间隔（小时）<input name="updateHours" type="number" min="1" max="720"></label></div>
+<div class="grid"><div class="controls"><label class="toggle"><input name="autoUpdate" type="checkbox">自动更新规则</label><button id="update-rules" type="button">立即更新</button></div><label>更新间隔（小时）<input name="updateHours" type="number" min="1" max="720"></label></div>
 <p id="rule-status" class="muted"></p><p class="muted">全局模式保留局域网和自定义绕过，不使用中国大陆域名、IP 直连集合。</p><div class="form-actions"><button class="primary" type="submit">保存规则</button></div></form></section>
 <section id="tab-settings" hidden>
 <form id="settings-form" class="card"><h2>本机设置</h2><div class="grid"><label>系统代理<select id="mode" aria-label="系统代理"><option value="off">关闭</option><option value="rule">规则模式</option><option value="global">全局模式</option></select></label><label>HTTP / SOCKS5 共用端口<input name="port" type="number" min="1" max="65535" required></label><label>TCP DNS 地址<input name="dns" required placeholder="223.5.5.5"></label><label>日志级别<select name="logLevel"><option value="info">info</option><option value="warn" selected>warn</option><option value="error">error</option></select></label></div>
