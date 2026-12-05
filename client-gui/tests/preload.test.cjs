@@ -9,3 +9,14 @@ test('预加载桥接暴露重启入口并保留 IPC 错误',async()=>{
   assert.equal((await api.restart()).running,true);assert.deepEqual(calls,[['flow:restart',undefined]]);
   fail=true;await assert.rejects(api.restart(),/restart failed/);
 });
+
+test('日志目录和清空日志使用独立 IPC 入口并传播错误',async()=>{
+  let api,fail=false;const calls=[];
+  const electron={contextBridge:{exposeInMainWorld(_name,value){api=value;}},ipcRenderer:{on(){},async invoke(channel,value){
+    calls.push([channel,value]);return fail?{ok:false,error:'log action failed'}:{ok:true,value:channel==='flow:clearLogs'?{logs:[]}:undefined};
+  }}};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../src/preload.cjs'),'utf8'),{require:()=>electron});
+  await api.openLogDirectory();assert.deepEqual((await api.clearLogs()).logs,[]);
+  assert.deepEqual(calls,[['flow:openLogDirectory',undefined],['flow:clearLogs',undefined]]);
+  fail=true;await assert.rejects(api.openLogDirectory(),/log action failed/);await assert.rejects(api.clearLogs(),/log action failed/);
+});

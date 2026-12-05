@@ -103,3 +103,46 @@ test('默认 25MB 上限包含换行，实际阈值正确', async t => {
   assert.equal(fs.statSync(file).size, 0);
   assert.deepEqual(fs.readdirSync(f.directory).sort(), ['client.log', 'client.log.1']);
 });
+
+test('清空日志保留空 client.log、删除备份且不删除其他文件',async t=>{
+  const f=fixture(t,{'client.log':'old\n','client.log.1':'older\n','keep.txt':'keep'}),writer=f.writer();
+  await writer.clear();assert.equal(f.read('client.log'),'');assert.equal(fs.existsSync(path.join(f.directory,'client.log.1')),false);
+  assert.equal(f.read('keep.txt'),'keep');assert.equal(writer.size,0);
+  await writer.write('new');assert.equal(f.read('client.log'),'new\n');
+});
+
+test('清空与写入按入队顺序执行，清空后的记录不被删除',async t=>{
+  const f=fixture(t,{'client.log.1':'old backup\n'}),writer=f.writer(128);let release;
+  await writer.write('before');const gate=writer.enqueue(()=>new Promise(resolve=>{release=resolve;}));
+  const clearing=writer.clear(),after=writer.write('after');
+  await new Promise(resolve=>setImmediate(resolve));release();await Promise.all([gate,clearing,after]);
+  assert.equal(f.read('client.log'),'after\n');assert.equal(fs.existsSync(path.join(f.directory,'client.log.1')),false);
+  const first=writer.clear(),middle=writer.write('middle'),second=writer.clear(),last=writer.write('last');
+  await Promise.all([first,middle,second,last]);assert.equal(f.read('client.log'),'last\n');
+});
+
+test('清空后仍按原容量轮换，重启不会恢复已删除的日志',async t=>{
+  const f=fixture(t,{'client.log':'before\n','client.log.1':'old backup\n'}),writer=f.writer();
+  await writer.clear();await writer.write('a'.repeat(63));await writer.write('new');await writer.close();
+  assert.equal(f.read('client.log.1'),'a'.repeat(63)+'\n');
+  const reloaded=f.writer();await reloaded.flush();assert.equal(f.read('client.log'),'new\n');assertFiles(f.directory,64);
+  await reloaded.clear();await reloaded.close();const third=f.writer();await third.flush();
+  assert.equal(f.read('client.log'),'');assert.equal(fs.existsSync(path.join(f.directory,'client.log.1')),false);
+});
+
+test('清空拒绝目录，不改写旧日志且错误后可继续写入',async t=>{
+  const f=fixture(t,{'client.log':'keep\n'});fs.mkdirSync(path.join(f.directory,'client.log.1'));
+  const writer=f.writer();await assert.rejects(writer.clear(),/普通文件/);
+  assert.equal(f.read('client.log'),'keep\n');assert.equal(fs.statSync(path.join(f.directory,'client.log.1')).isDirectory(),true);
+  fs.rmdirSync(path.join(f.directory,'client.log.1'));await writer.write('new');assert.equal(f.read('client.log'),'keep\nnew\n');
+});
+
+test('写入关闭后拒绝清空，保留已排空的日志',async t=>{
+  const f=fixture(t),writer=f.writer();await writer.write('keep');await writer.close();
+  await assert.rejects(writer.clear(),/已关闭/);assert.equal(f.read('client.log'),'keep\n');
+});
+
+test('清空不跟随日志路径中的符号链接',{skip:process.platform==='win32'},async t=>{
+  const f=fixture(t,{'keep.txt':'untouched'});fs.symlinkSync(path.join(f.directory,'keep.txt'),path.join(f.directory,'client.log'));
+  await assert.rejects(f.writer().clear(),/普通文件/);assert.equal(f.read('keep.txt'),'untouched');
+});

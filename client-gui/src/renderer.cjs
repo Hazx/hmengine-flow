@@ -111,6 +111,15 @@ $('restart-core').onclick = () => task(async () => {
 });
 $('test-all').onclick = () => task(async () => { for (const line of state.config.lines) await testLine(line.id); });
 $('update-rules').onclick = () => task(async () => { await window.flow.updateRules(); render(await window.flow.state()); message('规则已更新', true); });
+$('open-log-directory').onclick = () => task(async () => { await window.flow.openLogDirectory(); message(''); });
+$('clear-logs').onclick = () => task(async () => { render(await window.flow.clearLogs()); message('日志已清空', true); });
 window.flow.onState(next => render(next));
-window.flow.onLog(line => { const output = $('log-output'); const list = output.textContent.split('\n').filter(Boolean); list.push(line); output.textContent = list.slice(-500).join('\n'); });
+window.flow.onLog(line => {
+  const output = $('log-output');
+  const list = state ? [...state.logs] : output.textContent.split('\n').filter(Boolean);
+  list.push(line);
+  const recent = list.slice(-500);
+  if (state) state.logs = recent;
+  output.textContent = recent.join('\n');
+});
 window.flow.state().then(next => render(next, true)).catch(err => message(err.message));

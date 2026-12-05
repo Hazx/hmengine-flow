@@ -85,6 +85,19 @@ class RotatingLog {
       if (this.size >= this.maxBytes) await this.rotate();
     });
   }
+  clear() {
+    if (this.closed) return Promise.reject(new Error('日志写入已关闭'));
+    return this.enqueue(async () => {
+      await fs.mkdir(this.directory, { recursive: true, mode: 0o700 });
+      // 先验证两个固定路径，禁止递归删除或清空符号链接指向的文件。
+      await this.stat(this.file);
+      await this.stat(this.backup);
+      await fs.rm(this.backup, { force: true });
+      await fs.writeFile(this.file, '', { mode: 0o600 });
+      this.size = 0;
+      this.ready = true;
+    });
+  }
   flush() { return this.queue; }
   close() { this.closed = true; return this.flush(); }
 }

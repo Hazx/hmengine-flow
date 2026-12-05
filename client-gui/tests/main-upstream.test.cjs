@@ -4,6 +4,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const os = require('node:os');
+const { RotatingLog } = require('../src/logger.cjs');
 const { defaults, validate } = require('../src/model.cjs');
 const source = fs.readFileSync(path.join(__dirname, '../src/main.cjs'), 'utf8');
 
@@ -19,7 +21,7 @@ function setup() {
     rules:{status:()=>({})}, fileLog:{write:async line=>{logs.push(line);}},
     system:{disable:async()=>{},enable:async()=>{}}, startup:{enabled:async()=>false,set:async()=>{}} });
   // 执行实际主进程函数，OS 代理、自启动和核心仅替换为内存适配器。
-  vm.runInContext('let pendingConfig, win, tray, restarting=false; let queue=Promise.resolve();\n' +
+  vm.runInContext('let pendingConfig, clearingLogs, win, tray, restarting=false; let queue=Promise.resolve();\n' +
     source.slice(source.indexOf('function redact('), source.indexOf('async function download(')), context);
   const next = { ...store.config, upstream:{...store.config.upstream,host:'new.example',password:'new "credential'} };
   context.input = next;
@@ -175,4 +177,57 @@ test('重启 IPC 返回新状态并脱敏失败原因，只接受本窗口来源
   h.core.start=async()=>{throw new Error('start failed old-credential');};
   const failed=await handler(event);assert.equal(failed.ok,false);assert.match(failed.error,/隐藏/);
   assert.ok(!failed.error.includes('old-credential'));assert.equal(h.core.running,false);
+});
+
+test('打开日志目录固定使用当前实例目录，不接受调用方路径并处理错误',async()=>{
+  const h=setup(),calls=[];h.store.directory=path.resolve('portable-instance','data');h.context.path=path;
+  h.context.fs={promises:{mkdir:async(directory,options)=>{calls.push(['mkdir',directory,options.recursive]);}}};
+  h.context.shell={openPath:async directory=>{calls.push(['open',directory]);return '';}};
+  const expected=path.join(h.store.directory,'logs');
+  await vm.runInContext('openLogDirectory("ignored-other-directory")',h.context);
+  assert.deepEqual(calls,[['mkdir',expected,true],['open',expected]]);
+  h.context.shell.openPath=async()=> 'fixture desktop error';
+  await assert.rejects(vm.runInContext('openLogDirectory()',h.context),/无法打开日志目录.*fixture desktop error/);
+  h.context.fs.promises.mkdir=async()=>{throw new Error('directory denied');};
+  h.context.shell.openPath=async()=>assert.fail('folder opening should not run');
+  await assert.rejects(vm.runInContext('openLogDirectory()',h.context),/directory denied/);
+});
+
+test('清空日志保留清空入队后产生的新日志，不更改核心或配置',async()=>{
+  const h=setup(),previous=JSON.stringify(h.store.config);let release;
+  h.context.fileLog.clear=()=>new Promise(resolve=>{release=resolve;});
+  h.core.stop=async()=>assert.fail('core stopped');h.context.system.disable=async()=>assert.fail('system proxy changed');
+  vm.runInContext('log("error","before clear")',h.context);
+  const pending=vm.runInContext('clearLogs()',h.context);
+  vm.runInContext('for(let i=0;i<550;i++)log("error","new record "+i)',h.context);
+  release();const result=await pending;
+  assert.equal(result.logs.length,500);assert.match(result.logs[0],/new record 50$/);assert.match(result.logs.at(-1),/new record 549$/);
+  assert.ok(result.logs.every(line=>!line.includes('before clear')));assert.equal(h.core.running,true);
+  assert.equal(JSON.stringify(h.store.config),previous);assert.equal(vm.runInContext('clearingLogs',h.context),null);
+});
+
+test('清空失败保留界面历史和新日志，后续仍能清空',async()=>{
+  const h=setup();let reject;
+  h.context.fileLog.clear=()=>new Promise((_resolve,fail)=>{reject=fail;});
+  vm.runInContext('log("error","old")',h.context);const pending=vm.runInContext('clearLogs()',h.context);
+  vm.runInContext('log("error","new")',h.context);reject(new Error('clear denied'));
+  await assert.rejects(pending,/clear denied/);assert.equal(h.context.logs.length,2);
+  assert.match(h.context.logs[0],/old$/);assert.match(h.context.logs[1],/new$/);
+  assert.equal(vm.runInContext('clearingLogs',h.context),null);
+  h.context.fileLog.clear=async()=>{};const result=await vm.runInContext('clearLogs()',h.context);
+  assert.equal(result.logs.length,0);assert.equal(h.core.running,true);
+});
+
+test('主进程与真实日志队列配合清空时保留同一批新日志',async t=>{
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'hmflow-clear-integration-'));
+  fs.writeFileSync(path.join(directory,'client.log.1'),'old backup\n');
+  const writer=new RotatingLog(directory),h=setup();h.context.fileLog=writer;
+  t.after(async()=>{await writer.close();fs.rmSync(directory,{recursive:true,force:true});});
+  vm.runInContext('log("error","old record")',h.context);
+  const pending=vm.runInContext('clearLogs()',h.context);
+  vm.runInContext('log("error","new A");log("error","new B")',h.context);
+  const result=await pending;await writer.flush();
+  assert.equal(result.logs.length,2);assert.match(result.logs[0],/new A$/);assert.match(result.logs[1],/new B$/);
+  assert.equal(fs.readFileSync(path.join(directory,'client.log'),'utf8'),result.logs.join('\n')+'\n');
+  assert.equal(fs.existsSync(path.join(directory,'client.log.1')),false);assert.equal(h.core.running,true);
 });

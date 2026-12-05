@@ -25,8 +25,8 @@ async function setup() {
   const settings=nodes.get('settings-form').elements;
   nodes.get('upstream-fields').querySelectorAll=()=>['upstreamHost','upstreamPort','upstreamUsername','upstreamPassword'].map(k=>settings[k]);
   const c=defaults();c.lines=[{id:'12345678-1234-1234-1234-123456789012',name:'line',host:'203.0.113.1',port:8443,password:'secret',sni:'server.example',trust:'system'}];c.selected=c.lines[0].id;
-  let state={config:validate(c),running:false,logs:[],rules:{},directory:'/portable',version:'1.0-r0'}, saved, onState;
-  const flow={onState(fn){onState=fn;},onLog(){},state:async()=>state,save:async raw=>{
+  let state={config:validate(c),running:false,logs:[],rules:{},directory:'/portable',version:'1.0-r0'}, saved, onState, onLog;
+  const flow={onState(fn){onState=fn;},onLog(fn){onLog=fn;},state:async()=>state,save:async raw=>{
     saved=validate(raw);state={...state,config:saved};return state;
   }};
   const document={title:'',getElementById(id){assert.ok(nodes.has(id),`missing DOM node ${id}`);return nodes.get(id);},
@@ -34,7 +34,7 @@ async function setup() {
   const context=vm.createContext({document,window:{flow},confirm:()=>true});vm.runInContext(source,context);
   await new Promise(resolve=>setImmediate(resolve));
   return {nodes,settings,flow,context,document,get saved(){return saved;},get config(){return state.config;},
-    get current(){return state;},emit(running){state={...state,running};onState(state);}};
+    get current(){return state;},emit(running){state={...state,running};onState(state);},log(line){onLog(line);}};
 }
 
 test('上游控件仅位于本机设置，开关只改变表单显示，保存时统一生效', async()=>{
@@ -85,4 +85,36 @@ test('重启期间禁用重复点击，失败后刷新标题和错误并恢复�
   h.emit(false);reject(new Error('restart failed'));await pending;
   assert.equal(h.document.title,'HMengine-Flow （核心已停止）');assert.equal(h.nodes.get('message').textContent,'restart failed');
   assert.equal(button.disabled,false);assert.equal(button.textContent,'重启核心');
+});
+
+test('日志目录按钮调用固定入口并显示打开失败原因，不清空日志',async()=>{
+  const h=await setup();h.current.logs.push('keep');h.emit(false);let calls=0;
+  h.flow.clearLogs=async()=>assert.fail('logs cleared');
+  h.flow.openLogDirectory=async(...args)=>{assert.equal(args.length,0);calls++;};
+  const button=h.nodes.get('open-log-directory');assert.equal(button.textContent,'日志目录');
+  await button.onclick();assert.equal(calls,1);assert.equal(h.nodes.get('log-output').textContent,'keep');
+  h.flow.openLogDirectory=async()=>{throw new Error('open denied');};await button.onclick();
+  assert.equal(h.nodes.get('message').textContent,'open denied');assert.equal(button.disabled,false);
+});
+
+test('清空返回新日志后继续显示实时日志，重绘页面不恢复旧日志或丢失新日志',async()=>{
+  const h=await setup();h.current.logs.push('old');h.emit(false);
+  h.flow.clearLogs=async(...args)=>{assert.equal(args.length,0);h.log('during clear');return {...h.current,logs:['during clear']};};
+  const button=h.nodes.get('clear-logs');assert.equal(button.textContent,'清空日志');await button.onclick();
+  assert.equal(h.nodes.get('log-output').textContent,'during clear');assert.equal(h.nodes.get('message').textContent,'日志已清空');
+  h.log('new\nmultiline');vm.runInContext('render(state)',h.context);
+  assert.equal(h.nodes.get('log-output').textContent,'during clear\nnew\nmultiline');
+  assert.equal(vm.runInContext('state.logs.length',h.context),2);
+  for(let i=0;i<510;i++)h.log('record '+i);
+  assert.equal(vm.runInContext('state.logs.length',h.context),500);
+  assert.ok(h.nodes.get('log-output').textContent.startsWith('record 10\n'));
+});
+
+test('清空期间防止重复点击，失败保留历史和实时日志并恢复按钮',async()=>{
+  const h=await setup();h.current.logs.push('old');h.emit(false);let calls=0,reject;
+  h.flow.clearLogs=()=>{calls++;return new Promise((_resolve,fail)=>{reject=fail;});};
+  const button=h.nodes.get('clear-logs'),pending=button.onclick();assert.equal(button.disabled,true);
+  await button.onclick();assert.equal(calls,1);h.log('new');reject(new Error('clear denied'));await pending;
+  assert.equal(h.nodes.get('log-output').textContent,'old\nnew');assert.equal(h.nodes.get('message').textContent,'clear denied');
+  assert.equal(button.disabled,false);
 });

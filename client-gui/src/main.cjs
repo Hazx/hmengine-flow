@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, Tray, Menu, ipcMain, dialog, nativeImage, net, session } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, dialog, nativeImage, net, session, shell } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID, X509Certificate } = require('node:crypto');
@@ -23,7 +23,7 @@ try {
   app.setAppLogsPath(path.join(store.directory, 'logs'));
 } catch (err) { dialog.showErrorBox('无法启动 HMengine-Flow', err.message); app.exit(1); }
 if (!app.requestSingleInstanceLock()) app.exit(0);
-let win, tray, core, rules, system, startup, pendingConfig, quitting = false, restarting = false, queue = Promise.resolve();
+let win, tray, core, rules, system, startup, pendingConfig, clearingLogs, quitting = false, restarting = false, queue = Promise.resolve();
 const logs = [];
 const fileLog = store ? new RotatingLog(path.join(store.directory, 'logs')) : null;
 function redact(text) {
@@ -36,6 +36,7 @@ function redact(text) {
 function log(level, message) {
   if (store && ((level === 'info' && store.config.logLevel !== 'info') || (level === 'warn' && store.config.logLevel === 'error'))) return;
   const entry = `${new Date().toISOString()} [${level}] ${redact(message)}`; logs.push(entry); if (logs.length > 500) logs.shift();
+  if (clearingLogs) { clearingLogs.push(entry); if (clearingLogs.length > 500) clearingLogs.shift(); }
   fileLog?.write(entry).catch(() => {});
   if (win && !win.isDestroyed()) win.webContents.send('flow:log', entry);
 }
@@ -43,6 +44,23 @@ function serialize(task) { const pending = queue.then(task); queue = pending.cat
 function state() { return { config: store.config, running: core.running, rules: rules.status(), directory: root, logs, version: '1.0-r0' }; }
 function notify() { refreshTray(); if (win && !win.isDestroyed()) win.webContents.send('flow:state', state()); }
 function showWindow() { if (win) { win.show(); if (win.isMinimized()) win.restore(); win.focus(); } }
+async function openLogDirectory() {
+  const directory = path.join(store.directory, 'logs');
+  await fs.promises.mkdir(directory, { recursive: true, mode: 0o700 });
+  const error = await shell.openPath(directory);
+  if (error) throw new Error(`无法打开日志目录：${error}`);
+}
+async function clearLogs() {
+  if (!fileLog) throw new Error('日志写入不可用');
+  const tail = [];
+  clearingLogs = tail;
+  try {
+    await fileLog.clear();
+    logs.splice(0, logs.length, ...tail);
+    notify();
+    return state();
+  } finally { clearingLogs = null; }
+}
 async function start() { if (!core.running) { await core.start(store.config); log('info', '线路核心已启动'); } }
 async function stop() { await system.disable(); await core.stop(); store.save({ ...store.config, systemProxy: 'off' }); notify(); }
 async function restartCore() {
@@ -144,7 +162,8 @@ async function download(url) {
 async function updateRules() { const result = await rules.update(async () => { if (core.running) await core.reload(store.config); }); log('info', '规则更新完成'); notify(); return result; }
 function bindIPC() {
   const handlers = {
-    state: () => state(), save: value => saveConfig(value), start: async () => { await start(); notify(); return state(); },
+    state: () => state(), save: value => saveConfig(value), openLogDirectory: () => openLogDirectory(), clearLogs: () => clearLogs(),
+    start: async () => { await start(); notify(); return state(); },
     stop: async () => { await stop(); return state(); }, restart: async () => { await restartCore(); return state(); }, select,
     mode: async mode => { await setMode(mode); return state(); },
     latency: async id => { if (!store.config.lines.some(l => l.id === id)) throw new Error('线路不存在'); await start(); return core.latency(id); },
