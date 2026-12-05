@@ -48,4 +48,15 @@ test('验证配置，拒绝线路重名标识、非法 CIDR、命令注入地址
 test('不同目录的实例标识不同，复制配置不复制目录身份', () => {
   assert.notEqual(instanceKey('/one'),instanceKey('/two')); assert.equal(instanceKey('/one'),instanceKey('/one'));
 });
+test('界面 warn 转换为 mihomo warning，保存配置及其他等级保持不变', () => {
+  const c = config();
+  assert.equal(c.logLevel, 'warn');
+  for (const [ui, core] of [['warn', 'warning'], ['info', 'info'], ['error', 'error']]) {
+    c.logLevel = ui;
+    assert.equal(makeCore(c, '/tmp/test.sock', '/data/rules')['log-level'], core);
+    assert.equal(validate(c).logLevel, ui);
+    assert.equal(c.logLevel, ui);
+  }
+});
+
 module.exports={config};

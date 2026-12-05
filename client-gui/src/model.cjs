@@ -117,7 +117,7 @@ function makeCore(c, endpoint, rulesDirectory, selection = c.selected) {
     authentication: c.localUsername ? [`${c.localUsername}:${c.localPassword}`] : [],
     // 局域网认证与系统代理共存，本机回环不要求认证。
     'skip-auth-prefixes': ['127.0.0.0/8', '::1/128'], 'lan-allowed-ips': LAN_IPS,
-    mode: 'rule', ipv6: true, 'log-level': c.logLevel, 'find-process-mode': 'off',
+    mode: 'rule', ipv6: true, 'log-level': c.logLevel === 'warn' ? 'warning' : c.logLevel, 'find-process-mode': 'off',
     ...(process.platform === 'win32' ? { 'external-controller-pipe': endpoint } : { 'external-controller-unix': endpoint }),
     profile: { 'store-selected': false }, 'geodata-loader': 'memconservative',
     dns: { enable: true, ipv6: true, 'enhanced-mode': 'redir-host', 'use-hosts': true,

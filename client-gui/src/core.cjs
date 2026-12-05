@@ -7,6 +7,7 @@ const net = require('node:net');
 const { spawn } = require('node:child_process');
 const { EventEmitter } = require('node:events');
 const { StringDecoder } = require('node:string_decoder');
+const { stripVTControlCharacters } = require('node:util');
 const { instanceKey, makeCore } = require('./model.cjs');
 const { atomicJSON } = require('./store.cjs');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -40,6 +41,29 @@ class Core extends EventEmitter {
     atomicJSON(file, makeCore(config, this.endpoint, path.join(this.directory, 'rules')));
     return file;
   }
+  checkConfig(file, config, timeout = 30000) {
+    return new Promise((resolve, reject) => {
+      const check = this.spawnProcess(this.binary, ['-t', '-d', this.directory, '-f', file],
+        { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: coreEnvironment() });
+      const output = { stdout: [], stderr: [] };
+      let bytes = 0, overflow = false;
+      for (const name of ['stdout', 'stderr']) check[name].on('data', part => {
+        bytes += part.length;
+        if (bytes > 65536) { overflow = true; output.stdout.length = output.stderr.length = 0; }
+        else output[name].push(part);
+      });
+      const timer = setTimeout(() => { check.kill('SIGKILL'); reject(new Error('核心配置检查超时')); }, timeout);
+      check.once('error', err => { clearTimeout(timer); reject(new Error(`无法执行核心配置检查：${err.code || '启动失败'}`)); });
+      // close 在 stdout/stderr 结束后触发，避免丢失最后一条诊断。
+      check.once('close', (code, signal) => {
+        clearTimeout(timer);
+        if (code === 0) { resolve(); return; }
+        const status = signal ? `信号 ${signal}` : `退出码 ${code}`;
+        const details = overflow ? '诊断输出超过 64 KiB 上限，已省略' : checkDetails(output, config);
+        reject(new Error(`核心配置检查失败（${status}）${details ? '：\n' + details : '，请检查线路、证书或规则文件'}`));
+      });
+    });
+  }
   async start(config) {
     if (this.child) throw new Error('核心已经运行');
     if (!fs.existsSync(this.binary)) throw new Error('缺少对应平台的 mihomo 核心，请使用完整 ZIP');
@@ -56,12 +80,7 @@ class Core extends EventEmitter {
       try { fs.unlinkSync(this.endpoint); } catch (err) { if (err.code !== 'ENOENT') throw err; }
     }
     const file = this.writeConfig(config);
-    await new Promise((resolve, reject) => {
-      const check = this.spawnProcess(this.binary, ['-t', '-d', this.directory, '-f', file], { windowsHide: true, stdio: 'ignore', env: coreEnvironment() });
-      const timer = setTimeout(() => { check.kill(); reject(new Error('核心配置检查超时')); }, 30000);
-      check.once('error', err => { clearTimeout(timer); reject(err); });
-      check.once('exit', code => { clearTimeout(timer); code === 0 ? resolve() : reject(new Error('核心配置检查失败，请检查线路、证书或规则文件')); });
-    });
+    await this.checkConfig(file, config);
     const child = this.spawnProcess(this.binary, ['-d', this.directory, '-f', file], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...coreEnvironment(), HMFLOW_PARENT_WATCH: '1' } });
     child.stdin.on('error', () => {});
     this.child = child;
@@ -103,6 +122,13 @@ class Core extends EventEmitter {
     const result = await this.request('GET', `/proxies/${encodeURIComponent(id)}/delay?timeout=8000&url=${encodeURIComponent('https://www.gstatic.com/generate_204')}`, undefined, 10000);
     return result.delay;
   }
+}
+function checkDetails(output, config) {
+  let text = ['stderr', 'stdout'].map(name => Buffer.concat(output[name]).toString('utf8')).filter(Boolean).join('\n');
+  const secrets = [config.localPassword, ...(config.lines || []).flatMap(line => [line.password, line.upstream?.password, line.certificate])];
+  const variants = [...new Set(secrets.filter(value => typeof value === 'string' && value).flatMap(value => [value, JSON.stringify(value).slice(1, -1)]))];
+  for (const value of variants.sort((a, b) => b.length - a.length)) text = text.split(value).join('[隐藏]');
+  return stripVTControlCharacters(text).replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '').trim().slice(0, 4096);
 }
 function pipeLogs(stream, log) {
   const decoder = new StringDecoder('utf8');
