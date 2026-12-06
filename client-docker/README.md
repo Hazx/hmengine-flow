@@ -10,7 +10,7 @@
 
 对应镜像及版本：
 
-- 客户端：`hazx/hmengine-flow:client-1.0-r2`
+- 客户端：`hazx/hmengine-flow:client-1.1-r0`
 
 # 组件版本
 
@@ -58,7 +58,7 @@ docker run -d \
     -e FLOW_TLS_SERVER_NAME=证书中的server_name \
     -e FLOW_TLS_CERT_FILE=/flow_client/certs/server.pem \
     -e FLOW_LISTEN=127.0.0.1 \
-    hazx/hmengine-flow:client-1.0-r2
+    hazx/hmengine-flow:client-1.1-r0
 ```
 
 示例使用 Linux host 网络，无需设置 `-p`，应用可直接访问协商出的 UDP 中继端口。`FLOW_LISTEN=127.0.0.1` 仅允许宿主机本地访问；局域网访问时改为 `0.0.0.0` 或指定网卡地址，并配置本地认证和防火墙规则。
@@ -271,7 +271,7 @@ bash build.sh
 bash build.sh 8
 ```
 
-构建完成后将输出至 `output/` 目录，文件名为 `hmengine-flow-client-1.0-r2-<架构>.tar.gz`。成品镜像保留在本地 Docker 引擎。
+构建完成后将输出至 `output/` 目录，文件名为 `hmengine-flow-client-1.1-r0-<架构>.tar.gz`。成品镜像保留在本地 Docker 引擎。
 
 ## 构建代理
 
@@ -320,9 +320,9 @@ go build -mod=readonly -p "${BUILD_JOBS:-2}" -trimpath -buildvcs=false \
 构建后检查实际体积和文件：
 
 ```shell
-docker image inspect hazx/hmengine-flow:client-1.0-r2 --format '{{.Size}}'
-docker history hazx/hmengine-flow:client-1.0-r2
-docker run --rm --entrypoint bash hazx/hmengine-flow:client-1.0-r2 -c \
+docker image inspect hazx/hmengine-flow:client-1.1-r0 --format '{{.Size}}'
+docker history hazx/hmengine-flow:client-1.1-r0
+docker run --rm --entrypoint bash hazx/hmengine-flow:client-1.1-r0 -c \
     'du -sh /flow_client /var/lib/apt/lists /var/cache/apt/archives; command -v go git gcc || true'
 ```
 

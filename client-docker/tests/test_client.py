@@ -228,7 +228,7 @@ esac
         env.pop("http_proxy", None)
         result = subprocess.run(["bash", str(project / "build.sh"), "4"], env=env, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        archive = project / "output/hmengine-flow-client-1.0-r2-arm64.tar.gz"
+        archive = project / "output/hmengine-flow-client-1.1-r0-arm64.tar.gz"
         self.assertEqual(gzip.decompress(archive.read_bytes()), b"mock-image")
         self.assertIn("BUILD_JOBS=4", log.read_text())
         self.assertNotIn("proxy.test", log.read_text())

@@ -19,7 +19,7 @@ COPY --chmod=0755 build/IDR-client-sh /flow_client/bin/client.sh
 COPY --chmod=0755 build/IDR-healthcheck-sh /flow_client/bin/healthcheck.sh
 COPY build/etc/client.jq /flow_client/etc/client.jq
 LABEL org.opencontainers.image.title="HMengine-Flow Client" \
-      org.opencontainers.image.version="client-1.0-r2"
+      org.opencontainers.image.version="client-1.1-r0"
 ENV TZ=Asia/Shanghai
 WORKDIR /flow_client
 EXPOSE 2079/tcp 2080/tcp

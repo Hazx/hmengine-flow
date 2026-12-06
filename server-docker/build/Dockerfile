@@ -18,7 +18,7 @@ COPY --chmod=0755 build/IDR-cert-sh /flow_server/bin/cert.sh
 COPY --chmod=0755 build/IDR-healthcheck-sh /flow_server/bin/healthcheck.sh
 COPY build/etc/server.jq /flow_server/etc/server.jq
 LABEL org.opencontainers.image.title="HMengine-Flow Server" \
-      org.opencontainers.image.version="server-1.0-r2"
+      org.opencontainers.image.version="server-1.1-r0"
 ENV TZ=Asia/Shanghai
 WORKDIR /flow_server
 EXPOSE 8443/tcp

@@ -17,7 +17,7 @@ client-gui | 跨平台桌面客户端 | [桌面客户端 README](client-gui/READ
 
 服务端提供源码编译、镜像打包、环境变量配置、TLS 证书管理、S3 风格 HTTPS 回落、认证隧道内测速和本地健康检查。
 
-Docker 客户端同时提供 HTTP（默认 2079）和 SOCKS5（默认 2080）入口，支持证书导入、公钥固定、本地代理认证、上游 HTTP CONNECT 及 UDP over TCP。两端使用同一镜像仓库，分别通过 `server-1.0-r2` 和 `client-1.0-r2` tag 区分。
+Docker 客户端同时提供 HTTP（默认 2079）和 SOCKS5（默认 2080）入口，支持证书导入、公钥固定、本地代理认证、上游 HTTP CONNECT 及 UDP over TCP。两端使用同一镜像仓库，分别通过 `server-1.1-r0` 和 `client-1.1-r0` tag 区分。
 
 具体组件版本、运行参数、构建命令及验证说明见各模块 README。
 
