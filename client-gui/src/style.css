@@ -48,6 +48,16 @@ small,.muted{color:#8793a7;font-size:12px;line-height:1.6}
 .toggle input{accent-color:#2868dd;width:16px;height:16px}
 .switch-list{margin:20px 0}
 .form-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:25px}
+body.editor-open{overflow:hidden}
+#line-modal{position:fixed;inset:0;z-index:900;display:flex;align-items:center;justify-content:center;padding:24px;background:#23314a33;backdrop-filter:blur(5px);animation:editor-in .18s ease-out both}
+#line-modal.leaving{animation:editor-out .18s ease-in both}
+#line-editor{width:100%;max-width:640px;max-height:calc(100dvh - 48px);min-width:0;margin:0;overflow-y:auto;overscroll-behavior:contain;box-shadow:0 20px 70px #23314a33}
+#editor-title{overflow-wrap:anywhere}
+#line-editor #certificate-fields{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+#line-editor #cert-summary{margin-left:0;min-width:0;overflow-wrap:anywhere}
+@keyframes editor-in{from{opacity:0}to{opacity:1}}
+@keyframes editor-out{from{opacity:1}to{opacity:0}}
+@media(prefers-reduced-motion:reduce){#line-modal,#line-modal.leaving{animation:none}}
 #certificate-fields{margin-top:20px}
 #cert-summary{margin-left:12px}
 #pin-fields{margin-top:16px}

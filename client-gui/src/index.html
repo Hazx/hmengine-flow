@@ -2,22 +2,12 @@
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>HMengine-Flow （核心已停止）</title><link rel="stylesheet" href="style.css"></head>
-<body><aside><div class="brand"><div class="brand-name">HMengine<span>Flow</span></div></div>
+<body><aside id="app-sidebar"><div class="brand"><div class="brand-name">HMengine<span>Flow</span></div></div>
 <nav><button data-tab="lines" class="active">线路</button><button data-tab="rules">分流规则</button><button data-tab="settings">设置</button><button data-tab="logs">日志</button></nav>
 <div class="sidebar-bottom"><small id="version"></small></div></aside>
-<main><header><div><h1 id="title">线路</h1></div></header>
-<div id="message" hidden><span id="message-text" role="status" aria-live="polite" aria-atomic="true"></span><button id="message-close" type="button" aria-label="关闭提示" title="关闭提示">×</button></div>
+<main id="app-main"><header><div><h1 id="title">线路</h1></div></header>
 <section id="tab-lines"><div class="section-heading"><div><h2>我的线路</h2><p>选择线路后，新的代理连接使用该线路。</p></div><div><button id="test-all">测试延迟</button><button id="add-line" class="primary">添加线路</button></div></div><div id="line-list" class="line-list"></div><div id="empty" class="empty">还没有线路。添加服务端地址、密码和证书，即可开始连接。</div>
-<form id="line-editor" class="card" hidden><h2 id="editor-title">添加线路</h2><div class="grid">
-<label>线路名称<input name="name" required maxlength="80" placeholder="例如：美国线路 01"></label>
-<label>服务端地址<input name="host" required placeholder="IP 或域名"></label>
-<label>服务端口<input name="port" type="number" min="1" max="65535" value="8443" required></label>
-<label>AnyTLS 密码<input name="password" type="password" autocomplete="off" required></label>
-<label>TLS 服务端名称<input name="sni" placeholder="与证书匹配的名称"></label>
-<label>证书信任方式<select name="trust"><option value="certificate">导入服务器证书</option><option value="system">系统受信任证书</option><option value="pin">固定公钥 SHA-256（SPKI）</option></select></label>
-</div><div id="certificate-fields"><button id="import-cert" type="button">导入 PEM 证书</button><span id="cert-summary" class="muted">未导入证书</span></div>
-<label id="pin-fields" hidden>公钥指纹<input name="pin" placeholder="Base64 编码的 SHA-256 SPKI"><small>此模式只验证公钥，不校验证书链、名称及有效期。</small></label>
-<div class="form-actions"><button type="button" id="cancel-line">取消</button><button type="submit" class="primary">保存线路</button></div></form>
+
 </section>
 <section id="tab-rules" hidden><div class="section-heading"><div><h2>自动分流</h2><p>命中绕过规则时直连，其他目标使用当前线路。</p></div></div>
 <form id="rules-form" class="card"><div class="switch-list">
@@ -37,4 +27,18 @@
 <h3>局域网代理认证</h3><p class="muted">本机回环访问免认证；局域网设备使用以下用户名与密码。</p><div class="grid"><label>用户名（留空关闭）<input name="localUsername" autocomplete="off"></label><label>密码<input name="localPassword" type="password" autocomplete="off"></label></div>
 <p class="muted">每个程序目录独立保存配置。多开时请为各实例设置不同端口。</p><p id="directory" class="path"></p><div class="form-actions"><button class="primary" type="submit">保存设置</button><button id="restart-core" type="button">重启核心</button></div></form></section>
 <section id="tab-logs" hidden><div class="section-heading"><div><h2>运行日志</h2><p>显示最近 500 条日志；data/logs 下的 client.log 和 client.log.1 每份最多 25MB。</p></div><div class="controls"><button id="open-log-directory" type="button">日志目录</button><button id="clear-logs" type="button">清空日志</button></div></div><pre id="log-output" class="card"></pre></section>
-</main><script src="renderer.cjs"></script></body></html>
+</main>
+<div id="message" hidden><span id="message-text" role="status" aria-live="polite" aria-atomic="true"></span><button id="message-close" type="button" aria-label="关闭提示" title="关闭提示">×</button></div>
+<div id="line-modal" hidden>
+<form id="line-editor" class="card" role="dialog" aria-modal="true" aria-labelledby="editor-title" tabindex="-1" hidden><h2 id="editor-title">添加线路</h2><div class="grid">
+<label>线路名称<input name="name" required maxlength="80" placeholder="例如：运维链路A线"></label>
+<label>服务端地址<input name="host" required placeholder="IP 或域名"></label>
+<label>服务端口<input name="port" type="number" min="1" max="65535" value="8443" required></label>
+<label>AnyTLS 密码<input name="password" type="password" autocomplete="off" required></label>
+<label>TLS 服务端名称<input name="sni" placeholder="与证书匹配的名称"></label>
+<label>证书信任方式<select name="trust"><option value="certificate">导入服务器证书</option><option value="system">系统受信任证书</option><option value="pin">固定公钥 SHA-256（SPKI）</option></select></label>
+</div><div id="certificate-fields"><button id="import-cert" type="button">导入 PEM 证书</button><span id="cert-summary" class="muted">未导入证书</span></div>
+<label id="pin-fields" hidden>公钥指纹<input name="pin" placeholder="Base64 编码的 SHA-256 SPKI"><small>此模式只验证公钥，不校验证书链、名称及有效期。</small></label>
+<div class="form-actions"><button type="button" id="cancel-line">取消</button><button type="submit" class="primary">保存线路</button></div></form>
+</div>
+<script src="renderer.cjs"></script></body></html>

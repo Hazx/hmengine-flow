@@ -14,6 +14,7 @@ async function submit(form) {
 
 async function setup() {
   let now=0, timerID=0; const timers=new Map();
+  const listeners=new Map();let reducedMotion=false;
   function setTimeout(fn,ms) { const id=++timerID;timers.set(id,{fn,at:now+ms});return id; }
   function clearTimeout(id) { timers.delete(id); }
   function advance(ms) {
@@ -25,9 +26,13 @@ async function setup() {
     }
     now=end;
   }
-  function element() { const node={ value:'',textContent:'',className:'',hidden:false,checked:false,disabled:false,hovered:false,
-    children:[],append(...nodes){this.children.push(...nodes);},replaceChildren(){this.children=[];},
-    reset(){},scrollIntoView(){},matches(selector){return selector===':hover'&&this.hovered;} };
+  function disconnect(node) {node.isConnected=false;for(const child of node.children)disconnect(child);}
+  function element() { const node={ value:'',textContent:'',className:'',hidden:false,checked:false,disabled:false,hovered:false,inert:false,isConnected:true,dataset:{},
+    children:[],append(...nodes){for(const n of nodes){n.parentNode=this;this.children.push(n);}},replaceChildren(){for(const n of this.children)disconnect(n);this.children=[];},
+    reset(){},scrollIntoView(){},matches(selector){return selector===':hover'&&this.hovered;},
+    focus(){document.activeElement=this;for(const listener of listeners.get('focusin')||[])listener({target:this});},
+    contains(other){for(let n=other;n;n=n.parentNode)if(n===this)return true;return false;},
+    getClientRects(){for(let n=this;n;n=n.parentNode)if(n.hidden)return [];return [{}];} };
     node.classList={contains(name){return node.className.split(/\s+/).includes(name);},
       add(name){if(!this.contains(name))node.className=(node.className+' '+name).trim();},
       remove(name){node.className=node.className.split(/\s+/).filter(x=>x!==name).join(' ');},
@@ -36,24 +41,34 @@ async function setup() {
   }
   const nodes=new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(match=>[match[1],element()]));
   nodes.get('message').hidden=true;
+  nodes.get('line-modal').hidden=true;nodes.get('line-editor').hidden=true;nodes.get('line-editor').parentNode=nodes.get('line-modal');
   const navigation=[...html.matchAll(/<button data-tab="([^"]+)"[^>]*>([^<]*)<\/button>/g)].map(match=>Object.assign(element(),{dataset:{tab:match[1]},textContent:match[2]}));
   for(const match of html.matchAll(/<button[^>]*id="([^"]+)"[^>]*>([^<]*)<\/button>/g))nodes.get(match[1]).textContent=match[2];
   for(const id of ['line-editor','settings-form','rules-form']) {
     const body=html.match(new RegExp(`<form id="${id}"[\\s\\S]*?</form>`))[0];
     nodes.get(id).elements=Object.fromEntries([...body.matchAll(/\bname="([^"]+)"/g)].map(match=>[match[1],element()]));
+    for(const field of Object.values(nodes.get(id).elements))field.parentNode=nodes.get(id);
   }
+  const editor=nodes.get('line-editor'),lineSave=element();lineSave.parentNode=editor;nodes.get('cancel-line').parentNode=editor;
+  nodes.get('import-cert').parentNode=nodes.get('certificate-fields');nodes.get('certificate-fields').parentNode=editor;
+  nodes.get('pin-fields').parentNode=editor;editor.elements.pin.parentNode=nodes.get('pin-fields');
+  editor.reset=()=>{for(const [name,field] of Object.entries(editor.elements))field.value=name==='port'?'8443':name==='trust'?'certificate':'';};
+  editor.querySelectorAll=()=>[...Object.values(editor.elements),nodes.get('import-cert'),nodes.get('cancel-line'),lineSave];
   const settings=nodes.get('settings-form').elements;
   nodes.get('upstream-fields').querySelectorAll=()=>['upstreamHost','upstreamPort','upstreamUsername','upstreamPassword'].map(k=>settings[k]);
   const c=defaults();c.lines=[{id:'12345678-1234-1234-1234-123456789012',name:'line',host:'203.0.113.1',port:8443,password:'secret',sni:'server.example',trust:'system'}];c.selected=c.lines[0].id;
-  let state={config:validate(c),running:false,logs:[],rules:{},directory:'/portable',version:'1.0.6'}, saved, onState, onLog;
-  const flow={onState(fn){onState=fn;},onLog(fn){onLog=fn;},state:async()=>state,save:async raw=>{
+  let state={config:validate(c),running:false,logs:[],rules:{},directory:'/portable',version:'1.0.7'}, saved, onState, onLog;
+  const flow={newID:async()=>'22345678-1234-1234-1234-123456789012',onState(fn){onState=fn;},onLog(fn){onLog=fn;},state:async()=>state,save:async raw=>{
     saved=validate(raw);state={...state,config:saved};return state;
   }};
-  const document={title:'',getElementById(id){assert.ok(nodes.has(id),`missing DOM node ${id}`);return nodes.get(id);},
+  const body=element();
+  const document={title:'',body,activeElement:body,addEventListener(name,fn){if(!listeners.has(name))listeners.set(name,[]);listeners.get(name).push(fn);},
+    querySelector(query){const id=query.match(/^\[data-edit-line="([^"]+)"\]$/)?.[1];const find=node=>{if(node.dataset.editLine===id)return node;for(const c of node.children){const result=find(c);if(result)return result;}return null;};return id?find(nodes.get('line-list')):null;},
+    getElementById(id){assert.ok(nodes.has(id),`missing DOM node ${id}`);return nodes.get(id);},
     createElement:element,querySelectorAll(query){return query==='[data-tab]'?navigation:[...nodes.values()];}};
-  const context=vm.createContext({document,window:{flow},confirm:()=>true,setTimeout,clearTimeout,performance:{now:()=>now}});vm.runInContext(source,context);
+  const context=vm.createContext({document,window:{flow,matchMedia:()=>({matches:reducedMotion})},confirm:()=>true,setTimeout,clearTimeout,performance:{now:()=>now}});vm.runInContext(source,context);
   await new Promise(resolve=>setImmediate(resolve));
-  return {nodes,settings,flow,context,document,navigation,advance,get timerCount(){return timers.size;},get saved(){return saved;},get config(){return state.config;},
+  return {nodes,settings,flow,context,document,navigation,advance,lineSave,reduceMotion(){reducedMotion=true;},key(key,shiftKey=false){const e={key,shiftKey,prevented:false,preventDefault(){this.prevented=true;}};for(const fn of listeners.get('keydown')||[])fn(e);return e;},get timerCount(){return timers.size;},get saved(){return saved;},get config(){return state.config;},
     get current(){return state;},emit(running){state={...state,running};onState(state);},log(line){onLog(line);}};
 }
 
@@ -226,4 +241,67 @@ test('DNS 查询方式在设置页回填和保存，四种选择均持久化且�
   field.value='udp';await submit(h.nodes.get('settings-form'));
   assert.equal(h.config.dnsMode,'tcp');assert.equal(field.value,'udp');
   assert.equal(h.nodes.get('message-text').textContent,'DNS reload failed');
+});
+
+test('添加线路打开独立模态层，聚焦名称并锁住背景，取消淡出后清理和恢复焦点',async()=>{
+  const h=await setup(),modal=h.nodes.get('line-modal'),form=h.nodes.get('line-editor'),add=h.nodes.get('add-line');
+  add.focus();await add.onclick();
+  assert.equal(modal.hidden,false);assert.equal(form.hidden,false);assert.equal(h.nodes.get('editor-title').textContent,'添加线路');
+  assert.equal(h.document.activeElement,form.elements.name);assert.equal(form.elements.port.value,'8443');
+  assert.equal(h.nodes.get('app-sidebar').inert,true);assert.equal(h.nodes.get('app-main').inert,true);
+  assert.equal(h.document.body.classList.contains('editor-open'),true);
+  form.elements.password.value='unsaved secret';h.nodes.get('cancel-line').onclick();
+  assert.equal(modal.hidden,false);assert.equal(modal.classList.contains('leaving'),true);
+  h.advance(179);assert.equal(h.nodes.get('app-main').inert,true);h.advance(1);
+  assert.equal(modal.hidden,true);assert.equal(form.hidden,true);assert.equal(form.elements.password.value,'');
+  assert.equal(h.nodes.get('app-main').inert,false);assert.equal(h.nodes.get('app-sidebar').inert,false);
+  assert.equal(h.document.body.classList.contains('editor-open'),false);assert.equal(h.document.activeElement,add);
+  assert.equal(h.saved,undefined);
+});
+
+test('编辑保存成功淡出，重绘后焦点回到对应新按钮，淡出期间不重复保存',async()=>{
+  const h=await setup(),id=h.config.lines[0].id;
+  const trigger=h.document.querySelector(`[data-edit-line="${id}"]`);trigger.focus();await trigger.onclick();
+  const form=h.nodes.get('line-editor');assert.equal(form.elements.name.value,'line');assert.equal(form.elements.host.value,'203.0.113.1');
+  assert.equal(h.nodes.get('editor-title').textContent,'编辑线路：line');form.elements.name.value='renamed';
+  let calls=0;const save=h.flow.save;h.flow.save=async value=>{calls++;return save(value);};
+  await submit(form);assert.equal(h.config.lines[0].name,'renamed');assert.equal(h.nodes.get('line-modal').classList.contains('leaving'),true);
+  assert.equal(h.nodes.get('message-text').textContent,'线路已保存');assert.equal(trigger.isConnected,false);
+  await submit(form);assert.equal(calls,1);
+  h.advance(180);const replacement=h.document.querySelector(`[data-edit-line="${id}"]`);
+  assert.notEqual(replacement,trigger);assert.equal(h.document.activeElement,replacement);assert.equal(h.nodes.get('line-modal').hidden,true);
+});
+
+test('保存期间 Escape 和取消不关闭，失败保留输入及浮动错误，之后可按 Escape 淡出',async()=>{
+  const h=await setup();await vm.runInContext('editLine(state.config.lines[0])',h.context);
+  const form=h.nodes.get('line-editor');form.elements.host.value='updated.example';let reject;
+  h.flow.save=()=>new Promise((_resolve,fail)=>{reject=fail;});await submit(form);
+  assert.equal(h.nodes.get('cancel-line').disabled,true);assert.equal(h.key('Escape').prevented,true);
+  h.nodes.get('cancel-line').onclick();assert.equal(h.nodes.get('line-modal').classList.contains('leaving'),false);
+  reject(new Error('line reload failed'));await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(form.elements.host.value,'updated.example');assert.equal(h.config.lines[0].host,'203.0.113.1');
+  assert.equal(h.nodes.get('message-text').textContent,'line reload failed');assert.equal(h.nodes.get('line-modal').hidden,false);
+  assert.equal(h.nodes.get('app-main').inert,true);assert.equal(h.nodes.get('cancel-line').disabled,false);
+  h.key('Escape');h.advance(180);assert.equal(h.nodes.get('line-modal').hidden,true);assert.equal(h.nodes.get('app-main').inert,false);
+});
+
+test('模态层 Tab 双向循环，背景焦点被限制，提示关闭按钮仍可操作',async()=>{
+  const h=await setup();await vm.runInContext('editLine(state.config.lines[0])',h.context);
+  const first=h.nodes.get('line-editor').elements.name;
+  assert.equal(h.key('Tab',true).prevented,true);assert.equal(h.document.activeElement,h.lineSave);
+  assert.equal(h.key('Tab').prevented,true);assert.equal(h.document.activeElement,first);
+  h.nodes.get('add-line').focus();assert.equal(h.document.activeElement,first);
+  h.nodes.get('message-close').focus();assert.equal(h.document.activeElement,h.nodes.get('message-close'));
+  h.key('Tab');assert.equal(h.document.activeElement,first);
+  assert.equal(h.key('a').prevented,false);
+});
+
+test('关闭动画中重新打开不会被旧回调关闭，减少动态效果时立即完成清理',async()=>{
+  const h=await setup();await h.nodes.get('add-line').onclick();h.nodes.get('cancel-line').onclick();h.advance(90);
+  await vm.runInContext('editLine(state.config.lines[0])',h.context);h.advance(300);
+  assert.equal(h.nodes.get('line-modal').hidden,false);assert.equal(h.nodes.get('line-modal').classList.contains('leaving'),false);
+  assert.equal(h.nodes.get('editor-title').textContent,'编辑线路：line');assert.equal(h.nodes.get('app-main').inert,true);
+  h.reduceMotion();h.key('Escape');h.advance(0);
+  assert.equal(h.nodes.get('line-modal').hidden,true);assert.equal(h.nodes.get('app-main').inert,false);
+  assert.equal(h.nodes.get('app-sidebar').inert,false);assert.equal(h.timerCount,0);
 });

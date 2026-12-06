@@ -45,7 +45,7 @@ async function task(fn) {
   try { await fn(); } catch (err) { message(err.message); }
   finally { busy = false; controls.forEach(x => x.disabled = false); }
 }
-function button(label, action, className = '') { const b = document.createElement('button'); b.textContent = label; b.className = className; b.onclick = () => task(action); return b; }
+function button(label, action, className = '') { const b = document.createElement('button'); b.textContent = label; b.className = className; b.onclick = () => task(() => action(b)); return b; }
 function render(next, fillForms = false) {
   state = next; const c = state.config;
   document.title = state.running ? 'HMengine-Flow' : 'HMengine-Flow （核心已停止）';
@@ -60,7 +60,8 @@ function render(next, fillForms = false) {
     description.append(title, host);
     const actions = document.createElement('div'); actions.className = 'line-actions';
     const latency = document.createElement('span'); latency.className = 'latency'; latency.textContent = latencies.get(line.id) || '—';
-    actions.append(latency, button('测试', () => testLine(line.id)), button(c.selected === line.id ? '当前线路' : '选择', async () => render(await window.flow.select(line.id))), button('编辑', () => editLine(line)), button('删除', async () => {
+    const edit = button('编辑', trigger => editLine(line, trigger)); edit.dataset.editLine = line.id;
+    actions.append(latency, button('测试', () => testLine(line.id)), button(c.selected === line.id ? '当前线路' : '选择', async () => render(await window.flow.select(line.id))), edit, button('删除', async () => {
       if (!confirm(`删除线路“${line.name}”？`)) return;
       const lines = c.lines.filter(l => l.id !== line.id); const selected = c.selected === line.id ? (lines[0]?.id || '') : c.selected;
       if (!lines.length && state.running) render(await window.flow.stop());
@@ -89,12 +90,52 @@ async function testLine(id) {
   catch (err) { latencies.set(id, '失败'); message(err.message); }
   render(await window.flow.state());
 }
-async function editLine(line) {
+let editorCloseTimer = null, editorReturnTarget = null, editorReturnLineID = '';
+function editorFocusables() {
+  return [...$('line-editor').querySelectorAll('button,input,select,textarea,[tabindex]')].filter(x => !x.disabled && x.getClientRects().length);
+}
+function closeEditor(saved = false) {
+  const modal = $('line-modal');
+  if (modal.hidden || editorCloseTimer !== null || (busy && !saved)) return;
+  modal.classList.add('leaving');
+  const duration = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 180;
+  editorCloseTimer = setTimeout(() => {
+    editorCloseTimer = null; modal.hidden = true; modal.classList.remove('leaving');
+    $('line-editor').hidden = true; $('line-editor').reset(); editing = null; certificate = '';
+    $('app-sidebar').inert = false; $('app-main').inert = false;
+    document.body.classList.remove('editor-open');
+    const replacement = editorReturnLineID ? document.querySelector(`[data-edit-line="${editorReturnLineID}"]`) : null;
+    const target = editorReturnTarget?.isConnected && !editorReturnTarget.disabled ? editorReturnTarget : replacement || $('add-line');
+    editorReturnTarget = null; editorReturnLineID = '';
+    target.focus({ preventScroll: true });
+  }, duration);
+}
+document.addEventListener('keydown', event => {
+  if ($('line-modal').hidden) return;
+  if (event.key === 'Escape') { event.preventDefault(); closeEditor(); return; }
+  if (event.key !== 'Tab') return;
+  const fields = editorFocusables(), first = fields[0], last = fields.at(-1), active = document.activeElement;
+  if (!fields.length) { event.preventDefault(); $('line-editor').focus(); }
+  else if (event.shiftKey && (active === first || !$('line-editor').contains(active))) { event.preventDefault(); last.focus(); }
+  else if (!event.shiftKey && (active === last || !$('line-editor').contains(active))) { event.preventDefault(); first.focus(); }
+});
+document.addEventListener('focusin', () => {
+  if (!$('line-modal').hidden && !$('line-editor').contains(document.activeElement) && document.activeElement !== $('message-close')) {
+    (editorFocusables()[0] || $('line-editor')).focus({ preventScroll: true });
+  }
+});
+async function editLine(line, trigger = document.activeElement) {
   editing = line?.id || await window.flow.newID(); certificate = line?.certificate || '';
+  clearTimeout(editorCloseTimer); editorCloseTimer = null;
+  editorReturnTarget = trigger; editorReturnLineID = line?.id || '';
   const form = $('line-editor'); form.reset();
   for (const k of ['name','host','port','password','sni','trust','pin']) if (line && line[k] !== undefined) form.elements[k].value = line[k];
-  $('editor-title').textContent = line ? '编辑线路' : '添加线路'; $('cert-summary').textContent = certificate ? '已导入证书' : '未导入证书';
-  form.hidden = false; trustFields(); form.scrollIntoView({ behavior: 'smooth', block:'start' });
+  $('editor-title').textContent = line ? `编辑线路：${line.name}` : '添加线路'; $('cert-summary').textContent = certificate ? '已导入证书' : '未导入证书';
+  form.hidden = false; trustFields(); form.scrollTop = 0;
+  $('line-modal').classList.remove('leaving'); $('line-modal').hidden = false;
+  document.body.classList.add('editor-open');
+  form.elements.name.focus({ preventScroll: true });
+  $('app-sidebar').inert = true; $('app-main').inert = true;
 }
 function trustFields() { const f = $('line-editor'); $('certificate-fields').hidden = f.elements.trust.value !== 'certificate'; $('pin-fields').hidden = f.elements.trust.value !== 'pin'; }
 function upstreamFields() {
@@ -108,18 +149,19 @@ for (const nav of document.querySelectorAll('[data-tab]')) nav.onclick = () => {
   $('title').textContent = nav.textContent;
   if (state) render(state, true);
 };
-$('add-line').onclick = () => task(() => editLine(null));
-$('cancel-line').onclick = () => { $('line-editor').hidden = true; editing = null; };
+$('add-line').onclick = () => task(() => editLine(null, $('add-line')));
+$('cancel-line').onclick = () => closeEditor();
 $('line-editor').elements.trust.onchange = trustFields;
 $('settings-form').elements.upstreamEnabled.onchange = upstreamFields;
 $('import-cert').onclick = () => task(async () => { const result = await window.flow.importCertificate(); if (result) { certificate = result.pem; $('line-editor').elements.pin.value = result.pin; if (!$('line-editor').elements.sni.value && result.serverName) $('line-editor').elements.sni.value = result.serverName; $('cert-summary').textContent = result.subject; } });
 $('line-editor').onsubmit = event => { event.preventDefault(); task(async () => {
+  if ($('line-modal').hidden || editorCloseTimer !== null) return;
   const f = $('line-editor').elements;
   const line = { id: editing, name:f.name.value.trim(), host:f.host.value.trim(), port:+f.port.value, password:f.password.value,
     sni:f.sni.value.trim(), trust:f.trust.value, certificate, pin:f.pin.value.trim() };
   const lines = state.config.lines.filter(l => l.id !== editing); lines.push(line);
   render(await window.flow.save({ ...state.config, lines, selected:state.config.selected || editing }));
-  $('line-editor').hidden = true; message('线路已保存', true);
+  closeEditor(true); message('线路已保存', true);
 }); };
 $('settings-form').onsubmit = event => { event.preventDefault(); task(async () => {
   const f = $('settings-form').elements; const next = { ...state.config };
