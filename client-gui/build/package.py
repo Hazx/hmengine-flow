@@ -149,7 +149,7 @@ def package(target, arch):
         plist = app / 'Contents/Info.plist'
         info = plistlib.loads(plist.read_bytes())
         info.update(CFBundleDisplayName='HMengine-Flow', CFBundleName='HMengine-Flow', CFBundleIdentifier='net.hazx.hmengine-flow',
-                    CFBundleExecutable='HMengine-Flow', CFBundleVersion='1.0.7', CFBundleShortVersionString='1.0.7',
+                    CFBundleExecutable='HMengine-Flow', CFBundleVersion='1.0.8', CFBundleShortVersionString='1.0.8',
                     CFBundleIconFile='hmflow.icns', LSMinimumSystemVersion='14.0')
         plist.write_bytes(plistlib.dumps(info))
         (app / 'Contents/MacOS/Electron').rename(app / 'Contents/MacOS/HMengine-Flow')
@@ -163,7 +163,7 @@ def package(target, arch):
         if target == 'windows':
             spec = importlib.util.spec_from_file_location('pe_icon', HERE / 'pe-icon.py')
             pe = importlib.util.module_from_spec(spec); spec.loader.exec_module(pe)
-            executable.write_bytes(pe.replace_icon(executable.read_bytes(), (assets / 'icon.ico').read_bytes()))
+            executable.write_bytes(pe.replace_icon(executable.read_bytes(), (assets / 'icon.ico').read_bytes(), versions['project']))
     (resources / 'default_app.asar').unlink(missing_ok=True)
     application = resources / 'app'
     application.mkdir()

@@ -1,8 +1,52 @@
-"""在 Windows PE 中写入 ICO 资源；保留原有的版本和清单资源。"""
+"""在 Windows PE 中写入图标与中文程序属性，保留清单等其他资源。"""
+import re
 import struct
 
 
-def replace_icon(executable, ico):
+def version_resource(version):
+    """用项目版本和明确的字段生成唯一的简体中文版本资源。"""
+    if not isinstance(version, str) or not re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', version):
+        raise ValueError('Windows 版本号必须为三段数字')
+    major, minor, revision = map(int, version.split('.'))
+    if any(value > 65535 for value in (major, minor, revision)):
+        raise ValueError('Windows 版本号每段不能超过 65535')
+
+    def block(key, value=b'', children=(), text=False):
+        data = bytearray(6)
+        data.extend((key + '\0').encode('utf-16le'))
+        data.extend(b'\0' * (-len(data) % 4))
+        data.extend(value)
+        for child in children:
+            data.extend(b'\0' * (-len(data) % 4))
+            data.extend(child)
+        size = len(value) // 2 if text else len(value)
+        struct.pack_into('<HHH', data, 0, len(data), size, int(text))
+        return bytes(data)
+
+    values = {
+        'CompanyName': '',
+        'FileDescription': '',
+        'FileVersion': version,
+        'InternalName': 'HMengine-Flow',
+        'LegalCopyright': 'Hazx',
+        'OriginalFilename': '',
+        'ProductName': 'HMengine-Flow',
+        'ProductVersion': version,
+    }
+    strings = [block(key, (value + '\0').encode('utf-16le'), text=True) for key, value in values.items()]
+    table = block('080404B0', children=strings, text=True)
+    string_info = block('StringFileInfo', children=[table], text=True)
+    translation = block('Translation', struct.pack('<HH', 0x0804, 1200))
+    var_info = block('VarFileInfo', children=[translation], text=True)
+    # Windows 固定版本使用四个 WORD，末位保留为 0；显示字符串保持 x.x.x。
+    version_ms, version_ls = (major << 16) | minor, revision << 16
+    fixed = struct.pack('<13I', 0xFEEF04BD, 0x10000, version_ms, version_ls,
+                        version_ms, version_ls, 0x3F, 0, 0x40004, 1, 0, 0, 0)
+    return block('VS_VERSION_INFO', fixed, [string_info, var_info])
+
+
+def replace_icon(executable, ico, version=None):
+    version_blob = version_resource(version) if version is not None else None
     data = bytearray(executable)
     u16 = lambda offset: struct.unpack_from('<H', data, offset)[0]
     u32 = lambda offset: struct.unpack_from('<I', data, offset)[0]
@@ -57,6 +101,9 @@ def replace_icon(executable, ico):
                 result[key] = (bytes(data[offset(rva):offset(rva)+size]), codepage)
         return result
     tree = read_tree(0)
+    if version_blob is not None:
+        # 丢弃上游所有版本 ID/语言，避免保留其他语言下的上游属性。
+        tree[16] = {1: {0x0804: (version_blob, 1200)}}
     total = struct.unpack_from('<H', ico, 4)[0]
     tree[3] = {}
     groups = []
@@ -72,6 +119,7 @@ def replace_icon(executable, ico):
     def allocate(size):
         start = len(output); output.extend(b'\0'*size); return start
     def write_tree(node):
+        while len(output)%4: allocate(1)
         named = sorted((k for k in node if isinstance(k,str)))
         numbered = sorted(k for k in node if isinstance(k,int))
         keys = named+numbered
