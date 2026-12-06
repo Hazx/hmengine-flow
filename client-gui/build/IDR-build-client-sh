@@ -40,7 +40,7 @@ done < /build/licenses/modules.local
 cut -d '|' -f 1,2 /build/licenses/modules.local > /build/licenses/modules.txt
 rm /build/licenses/modules.local
 cat > /build/licenses/SOURCE.txt <<EOF
-HMengine-Flow 1.0.2
+HMengine-Flow 1.0.3
 mihomo ${versions[0]}: https://github.com/MetaCubeX/mihomo/tree/${versions[1]}
 The included mihomo core is modified for per-AnyTLS certificate roots, SPKI pinning, TLS 1.3, authenticated server-only latency probes without health-state changes, and parent-stdin lifetime monitoring.
 The corresponding source additions and transformation script are reproduced in THIRD-PARTY-NOTICES.txt and supplied in client-gui/build.

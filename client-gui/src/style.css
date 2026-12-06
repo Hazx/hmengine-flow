@@ -8,7 +8,7 @@ aside{position:fixed;width:210px;height:100vh;background:#fff;border-right:1px s
 nav{display:grid;gap:8px;margin-top:28px;flex-shrink:0}
 nav button{text-align:left;border:0;background:none;color:#647087;padding:13px 18px;font-weight:600}
 nav button.active{background:#edf3ff;color:#215ed0}
-.sidebar-bottom{margin-top:auto;color:#7b879b;font-size:12px}
+.sidebar-bottom{margin-top:auto;color:#7b879b;font-size:12px;text-align:center}
 .sidebar-bottom small{display:block;padding:15px 0 0}
 main{margin-left:210px;padding:30px 38px;width:calc(100% - 210px)}
 header{display:flex;align-items:center;justify-content:space-between;margin-bottom:30px}
