@@ -51,8 +51,15 @@ small,.muted{color:#8793a7;font-size:12px;line-height:1.6}
 #certificate-fields{margin-top:20px}
 #cert-summary{margin-left:12px}
 #pin-fields{margin-top:16px}
-#message{padding:12px 15px;border:1px solid #dbb979;background:#fff7e8;color:#825d25;border-radius:7px;margin-bottom:20px;white-space:pre-wrap}
+#message{position:fixed;top:24px;right:24px;z-index:1000;width:max-content;max-width:calc((100vw - 210px) * 2 / 3);padding:16px 42px 16px 18px;border:1px solid #dbb979;background:#fff7e8;color:#825d25;border-radius:9px;box-shadow:0 8px 28px #23314a24;animation:message-in .2s ease-out both}
+#message-text{display:block;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6;max-height:calc(100vh - 82px);overflow-y:auto}
+#message-close{position:absolute;top:5px;right:5px;border:0;background:transparent;color:inherit;border-radius:5px;padding:0;width:28px;height:28px;font-size:22px;line-height:1;display:grid;place-items:center}
+#message-close:hover{background:#0000000d}
 #message.success{background:#edf9f3;border-color:#b7dfca;color:#276648}
+#message.leaving{animation:message-out .25s ease-in both}
+@keyframes message-in{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:translateY(0)}}
+@keyframes message-out{from{opacity:1;transform:translateY(0)}to{opacity:0;transform:translateY(-6px)}}
+@media(prefers-reduced-motion:reduce){#message,#message.leaving{animation:none}}
 .path{overflow-wrap:anywhere;color:#7b879b;font-family:monospace;font-size:11px}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:550px;overflow:auto;font-size:11px;line-height:1.8;color:#607087}
 button:focus-visible{outline:2px solid #79a2ed;outline-offset:2px}

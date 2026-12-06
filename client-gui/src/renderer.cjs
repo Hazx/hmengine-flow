@@ -2,10 +2,46 @@
 const $ = id => document.getElementById(id);
 let state, editing = null, certificate = '', busy = false;
 const latencies = new Map();
-function message(text, success = false) { $('message').textContent = text; $('message').className = success ? 'success' : ''; $('message').hidden = !text; }
+let messageTimer = null, messageFadeTimer = null, messageRemaining = 0, messageStarted = 0;
+function clearMessageTimers() {
+  clearTimeout(messageTimer); clearTimeout(messageFadeTimer);
+  messageTimer = messageFadeTimer = null;
+}
+function closeMessage() {
+  clearMessageTimers(); messageRemaining = 0;
+  $('message').hidden = true; $('message').classList.remove('leaving');
+  $('message-text').textContent = '';
+}
+function fadeMessage() {
+  messageTimer = null; messageRemaining = 0;
+  $('message').classList.add('leaving');
+  messageFadeTimer = setTimeout(closeMessage, 250);
+}
+function resumeMessage() {
+  if ($('message').hidden || messageTimer !== null || messageFadeTimer !== null) return;
+  messageStarted = performance.now();
+  messageTimer = setTimeout(fadeMessage, messageRemaining);
+}
+function pauseMessage() {
+  if ($('message').hidden) return;
+  if (messageTimer !== null) messageRemaining = Math.max(0, messageRemaining - (performance.now() - messageStarted));
+  clearMessageTimers(); $('message').classList.remove('leaving');
+}
+function message(text, success = false) {
+  clearMessageTimers();
+  if (!text) { closeMessage(); return; }
+  const popup = $('message');
+  $('message-text').textContent = text;
+  popup.className = success ? 'success' : ''; popup.hidden = false;
+  messageRemaining = 5000;
+  if (!popup.matches(':hover')) resumeMessage();
+}
+$('message').onmouseenter = pauseMessage;
+$('message').onmouseleave = resumeMessage;
+$('message-close').onclick = closeMessage;
 async function task(fn) {
   if (busy) return; busy = true;
-  const controls = [...document.querySelectorAll('button,select')]; controls.forEach(x => x.disabled = true);
+  const controls = [...document.querySelectorAll('button,select')].filter(x => x !== $('message-close')); controls.forEach(x => x.disabled = true);
   try { await fn(); } catch (err) { message(err.message); }
   finally { busy = false; controls.forEach(x => x.disabled = false); }
 }
@@ -69,7 +105,7 @@ function upstreamFields() {
 for (const nav of document.querySelectorAll('[data-tab]')) nav.onclick = () => {
   for (const x of document.querySelectorAll('[data-tab]')) x.classList.toggle('active', x === nav);
   for (const x of ['lines','rules','settings','logs']) $('tab-' + x).hidden = x !== nav.dataset.tab;
-  $('title').textContent = nav.textContent; message('');
+  $('title').textContent = nav.textContent;
   if (state) render(state, true);
 };
 $('add-line').onclick = () => task(() => editLine(null));
@@ -98,7 +134,7 @@ $('rules-form').onsubmit = event => { event.preventDefault(); task(async () => {
   for (const k of ['domains','ips']) rules[k] = f[k].value.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
   rules.updateHours = +f.updateHours.value; render(await window.flow.save({ ...state.config, rules }), true); message('规则已保存', true);
 }); };
-$('mode').onchange = () => task(async () => { try { render(await window.flow.mode($('mode').value)); message(''); } catch (err) { $('mode').value = state.config.systemProxy; throw err; } });
+$('mode').onchange = () => task(async () => { try { render(await window.flow.mode($('mode').value)); } catch (err) { $('mode').value = state.config.systemProxy; throw err; } });
 $('restart-core').onclick = () => task(async () => {
   const wasRunning = state.running;
   try {
@@ -111,7 +147,7 @@ $('restart-core').onclick = () => task(async () => {
 });
 $('test-all').onclick = () => task(async () => { for (const line of state.config.lines) await testLine(line.id); });
 $('update-rules').onclick = () => task(async () => { await window.flow.updateRules(); render(await window.flow.state()); message('规则已更新', true); });
-$('open-log-directory').onclick = () => task(async () => { await window.flow.openLogDirectory(); message(''); });
+$('open-log-directory').onclick = () => task(async () => { await window.flow.openLogDirectory(); });
 $('clear-logs').onclick = () => task(async () => { render(await window.flow.clearLogs()); message('日志已清空', true); });
 window.flow.onState(next => render(next));
 window.flow.onLog(line => {

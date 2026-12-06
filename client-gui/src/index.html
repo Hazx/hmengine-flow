@@ -6,7 +6,7 @@
 <nav><button data-tab="lines" class="active">线路</button><button data-tab="rules">分流规则</button><button data-tab="settings">设置</button><button data-tab="logs">日志</button></nav>
 <div class="sidebar-bottom"><small id="version"></small></div></aside>
 <main><header><div><h1 id="title">线路</h1></div></header>
-<div id="message" role="status" hidden></div>
+<div id="message" hidden><span id="message-text" role="status" aria-live="polite" aria-atomic="true"></span><button id="message-close" type="button" aria-label="关闭提示" title="关闭提示">×</button></div>
 <section id="tab-lines"><div class="section-heading"><div><h2>我的线路</h2><p>选择线路后，新的代理连接使用该线路。</p></div><div><button id="test-all">测试延迟</button><button id="add-line" class="primary">添加线路</button></div></div><div id="line-list" class="line-list"></div><div id="empty" class="empty">还没有线路。添加服务端地址、密码和证书，即可开始连接。</div>
 <form id="line-editor" class="card" hidden><h2 id="editor-title">添加线路</h2><div class="grid">
 <label>线路名称<input name="name" required maxlength="80" placeholder="例如：美国线路 01"></label>
