@@ -72,7 +72,7 @@ function render(next, fillForms = false) {
   $('rule-status').textContent = `${status.updatedAt ? '上次更新：' + new Date(status.updatedAt).toLocaleString() : '当前使用随程序提供的规则快照'}${status.error ? '；更新失败：' + status.error : ''}`;
   if (fillForms) {
     const settings = $('settings-form');
-    for (const k of ['port','dns','logLevel','localUsername','localPassword']) settings.elements[k].value = c[k];
+    for (const k of ['port','dns','dnsMode','logLevel','localUsername','localPassword']) settings.elements[k].value = c[k];
     for (const k of ['allowLAN','autostart','connectOnLaunch']) settings.elements[k].checked = c[k];
     settings.elements.upstreamEnabled.checked = c.upstream.enabled;
     for (const [key, field] of [['host','upstreamHost'],['port','upstreamPort'],['username','upstreamUsername'],['password','upstreamPassword']]) settings.elements[field].value = c.upstream[key];
@@ -124,7 +124,7 @@ $('line-editor').onsubmit = event => { event.preventDefault(); task(async () => 
 $('settings-form').onsubmit = event => { event.preventDefault(); task(async () => {
   const f = $('settings-form').elements; const next = { ...state.config };
   for (const k of ['allowLAN','autostart','connectOnLaunch']) next[k] = f[k].checked;
-  for (const k of ['dns','logLevel','localUsername','localPassword']) next[k] = f[k].value;
+  for (const k of ['dns','dnsMode','logLevel','localUsername','localPassword']) next[k] = f[k].value;
   next.upstream = { enabled:f.upstreamEnabled.checked, host:f.upstreamHost.value.trim(), port:+f.upstreamPort.value, username:f.upstreamUsername.value, password:f.upstreamPassword.value };
   next.port = +f.port.value; render(await window.flow.save(next), true); message('设置已保存', true);
 }); };

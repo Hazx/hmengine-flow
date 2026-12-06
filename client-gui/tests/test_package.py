@@ -34,6 +34,7 @@ class Notices(unittest.TestCase):
             'SOURCE.txt': b'https://example.org/core/commit\nModified core source follows.\n',
             'modules.txt': b'example.org/alpha|v1.0.0\nexample.org/beta|v2.0.0\n',
             'hmflow_tls.go': '// TLS 修改\npackage vmess\n'.encode('utf-8'),
+            'hmflow_dns.go': '// DNS 修改\npackage dns\n'.encode('utf-8'),
             'patch-core.py': b'# Source transformation\nprint("patch")\n',
             'modules/alpha@v1/LICENSE': b'Shared license\nCopyright Alpha\n',
             'modules/beta@v2/NOTICE': b'Shared license\nCopyright Alpha\n',
@@ -112,7 +113,7 @@ class Notices(unittest.TestCase):
             source, extra, _ = self.fixture(root)
             with self.assertRaisesRegex(ValueError, '名称重复'):
                 pack.write_notices(source, root / 'out.txt', {'Go.LICENSE': extra['rules.LICENSE']})
-            for name in ('mihomo.LICENSE', 'Go.LICENSE', 'SOURCE.txt', 'modules.txt', 'hmflow_tls.go', 'patch-core.py'):
+            for name in ('mihomo.LICENSE', 'Go.LICENSE', 'SOURCE.txt', 'modules.txt', 'hmflow_tls.go', 'hmflow_dns.go', 'patch-core.py'):
                 with self.subTest(name=name):
                     file = source / name
                     data = file.read_bytes()

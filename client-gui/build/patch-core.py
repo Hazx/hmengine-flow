@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""添加 AnyTLS 证书信任、最低 TLS、进程监护和内部测速隔离。"""
+"""添加 AnyTLS 证书信任、最低 TLS、进程监护、内部测速隔离及 DNS 传输策略。"""
 import pathlib
 import sys
 
@@ -53,3 +53,13 @@ replace('adapter/adapter.go', '\t_ = resp.Body.Close()\n\n\tif unifiedDelay {', 
 \tif unifiedDelay {''')
 with (root / 'transport/vmess/hmflow_tls.go').open('w', encoding='utf-8', newline='\n') as output:
     output.write((pathlib.Path(__file__).parent / 'hmflow_tls.go').read_text(encoding='utf-8'))
+
+# 单个 DNS 客户端内部依次尝试两种传输，保留原 DNS 出站路径。
+replace('dns/client.go', '\tschema string\n}', '\tschema string\n\thmflowMode string\n}')
+replace('dns/client.go', '\t\tschema: "udp",', '\t\tschema: "udp",\n\t\thmflowMode: params["hmflow-dns"],')
+replace('dns/client.go', 'func (c *client) ExchangeContext(ctx context.Context, m *D.Msg) (*D.Msg, error) {', '''func (c *client) ExchangeContext(ctx context.Context, m *D.Msg) (*D.Msg, error) {
+    if c.hmflowMode != "" {
+        return hmflowDNSExchange(ctx, m, c.hmflowMode, net.JoinHostPort(c.host, c.port), c.dialer.DialContext)
+    }''')
+with (root / 'dns/hmflow_dns.go').open('w', encoding='utf-8', newline='\n') as output:
+    output.write((pathlib.Path(__file__).parent / 'hmflow_dns.go').read_text(encoding='utf-8'))

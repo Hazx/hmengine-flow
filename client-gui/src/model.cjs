@@ -10,7 +10,7 @@ const LAN_IPS = ['0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169
 function defaults() {
   return { schema: 2, port: 2079, allowLAN: false, localUsername: '', localPassword: '',
     systemProxy: 'off', routingMode: 'rule', autostart: false, connectOnLaunch: false,
-    logLevel: 'warn', selected: '', lines: [], dns: '223.5.5.5',
+    logLevel: 'warn', selected: '', lines: [], dns: '223.5.5.5', dnsMode: 'udp-tcp',
     upstream: { enabled: false, host: '', port: 8080, username: '', password: '' },
     rules: { bypassLAN: true, bypassDomains: true, bypassIPs: true, cnDomain: true, cnIP: true,
       domains: [], ips: [], autoUpdate: true, updateHours: 24 } };
@@ -71,7 +71,8 @@ function validate(input) {
   check(['off', 'rule', 'global'].includes(c.systemProxy), '系统代理模式无效');
   check(['rule', 'global'].includes(c.routingMode), '分流模式无效');
   check(['info', 'warn', 'error'].includes(c.logLevel), '日志级别无效');
-  check(net.isIP(c.dns), 'TCP DNS 地址必须为 IP');
+  check(net.isIP(c.dns), 'DNS 地址必须为 IP');
+  check(['udp-tcp', 'tcp-udp', 'udp', 'tcp'].includes(c.dnsMode), 'DNS 查询方式无效');
   for (const k of ['localUsername', 'localPassword']) check(typeof c[k] === 'string' && c[k].length <= 256 && !/[\r\n:]/.test(c[k]), '本地认证不能包含冒号或换行');
   check(Boolean(c.localUsername) === Boolean(c.localPassword), '本地认证用户名与密码须同时填写');
   check(Array.isArray(c.lines) && c.lines.length <= 200, '最多保存 200 条线路');
@@ -130,7 +131,8 @@ function makeCore(c, endpoint, rulesDirectory, selection = c.selected) {
   }
   rules.push('MATCH,FLOW');
   const dnsHost = net.isIP(c.dns) === 6 ? `[${c.dns}]` : c.dns;
-  const bootstrap = `tcp://${dnsHost}:53${c.upstream.enabled && net.isIP(c.upstream.host) ? '#UPSTREAM' : ''}`;
+  const dnsServer = proxy => `${c.dnsMode.startsWith('udp') ? 'udp' : 'tcp'}://${dnsHost}:53#${proxy ? proxy + '&' : ''}hmflow-dns=${c.dnsMode}`;
+  const bootstrap = dnsServer(c.upstream.enabled && net.isIP(c.upstream.host) ? 'UPSTREAM' : '');
   return { 'mixed-port': c.port, 'allow-lan': c.allowLAN, 'bind-address': c.allowLAN ? '*' : '127.0.0.1',
     authentication: c.localUsername ? [`${c.localUsername}:${c.localPassword}`] : [],
     // 局域网认证与系统代理共存，本机回环不要求认证。
@@ -139,7 +141,7 @@ function makeCore(c, endpoint, rulesDirectory, selection = c.selected) {
     ...(process.platform === 'win32' ? { 'external-controller-pipe': endpoint } : { 'external-controller-unix': endpoint }),
     profile: { 'store-selected': false }, 'geodata-loader': 'memconservative',
     dns: { enable: true, ipv6: true, 'enhanced-mode': 'redir-host', 'use-hosts': true,
-      nameserver: [`tcp://${dnsHost}:53#FLOW`], 'default-nameserver': [`tcp://${dnsHost}:53`],
+      nameserver: [dnsServer('FLOW')], 'default-nameserver': [dnsServer('')],
       'proxy-server-nameserver': [bootstrap] },
     proxies, 'proxy-groups': [{ name: 'FLOW', type: 'select', proxies: [selection, ...c.lines.map(l => l.id).filter(id => id !== selection)] }],
     'rule-providers': providers, rules };

@@ -12,7 +12,7 @@ test('默认单个混合端口、关闭局域网、不开 TCP 管理或 DNS 端�
   assert.equal(m['mixed-port'],2079); assert.equal(m['allow-lan'],false);
   assert.equal(m.port,undefined); assert.equal(m['socks-port'],undefined);
   assert.equal(m['external-controller'],undefined); assert.equal(m.dns.listen,undefined);
-  assert.equal(m.dns.nameserver[0].startsWith('tcp://'),true);
+  assert.equal(m.dns.nameserver[0].startsWith('udp://'),true);
 });
 test('规则优先级与全局模式绕过语义', () => {
   const c=config(); c.rules.domains=['example.com','=exact.example']; c.rules.ips=['192.0.2.0/24'];
@@ -67,17 +67,17 @@ test('统一上游默认关闭，所有线路共用一个节点，切换线路�
     const core=makeCore(c,'pipe','/rules',selected);
     assert.equal(core.proxies.filter(p=>p.type==='http').length,1);
     for(const proxy of core.proxies.filter(p=>p.type==='anytls')) assert.equal(proxy['dialer-proxy'],'UPSTREAM');
-    assert.deepEqual(core.dns['proxy-server-nameserver'],['tcp://223.5.5.5:53#UPSTREAM']);
+    assert.deepEqual(core.dns['proxy-server-nameserver'],['udp://223.5.5.5:53#UPSTREAM&hmflow-dns=udp-tcp']);
     assert.equal(core['proxy-groups'][0].proxies[0],selected);
   }
   c.upstream.enabled=false;const direct=makeCore(c,'pipe','/rules');
   assert.equal(direct.proxies.some(p=>p.type==='http'),false);
   assert.ok(direct.proxies.every(p=>p['dialer-proxy']===undefined));
-  assert.deepEqual(direct.dns['proxy-server-nameserver'],['tcp://223.5.5.5:53']);
+  assert.deepEqual(direct.dns['proxy-server-nameserver'],['udp://223.5.5.5:53#hmflow-dns=udp-tcp']);
   c.upstream.enabled=true;c.upstream.host='proxy.example';
-  assert.deepEqual(makeCore(c,'pipe','/rules').dns['proxy-server-nameserver'],['tcp://223.5.5.5:53']);
+  assert.deepEqual(makeCore(c,'pipe','/rules').dns['proxy-server-nameserver'],['udp://223.5.5.5:53#hmflow-dns=udp-tcp']);
   c.upstream.host='2001:db8::10';
-  assert.deepEqual(makeCore(c,'pipe','/rules').dns['proxy-server-nameserver'],['tcp://223.5.5.5:53#UPSTREAM']);
+  assert.deepEqual(makeCore(c,'pipe','/rules').dns['proxy-server-nameserver'],['udp://223.5.5.5:53#UPSTREAM&hmflow-dns=udp-tcp']);
 });
 
 test('上游参数校验并清理线路内旧字段，不接收未知全局字段', () => {
@@ -90,6 +90,32 @@ test('上游参数校验并清理线路内旧字段，不接收未知全局字�
   assert.throws(()=>validate({...c,schema:99}));
   const disabled={enabled:false,host:'http://incomplete',port:0,username:'incomplete:name',password:'incomplete\npassword'};
   assert.deepEqual(validate({...c,upstream:disabled}).upstream,disabled);
+});
+
+test('四种 DNS 策略只生成单个顺序查询客户端，业务和引导保持原代理路径',()=>{
+  for(const mode of ['udp-tcp','tcp-udp','udp','tcp']) {
+    const c=config();c.dnsMode=mode;c.dns='2001:db8::53';
+    const scheme=mode.startsWith('udp')?'udp':'tcp',base=`${scheme}://[2001:db8::53]:53#`;
+    const m=makeCore(c,'pipe','/rules');
+    assert.deepEqual(m.dns.nameserver,[`${base}FLOW&hmflow-dns=${mode}`]);
+    assert.deepEqual(m.dns['default-nameserver'],[`${base}hmflow-dns=${mode}`]);
+    assert.deepEqual(m.dns['proxy-server-nameserver'],[`${base}hmflow-dns=${mode}`]);
+    assert.equal(m.dns.fallback,undefined);
+    Object.assign(c.upstream,{enabled:true,host:'192.0.2.10'});
+    const via=makeCore(c,'pipe','/rules');
+    assert.deepEqual(via.dns.nameserver,m.dns.nameserver);
+    assert.deepEqual(via.dns['proxy-server-nameserver'],[`${base}UPSTREAM&hmflow-dns=${mode}`]);
+    c.upstream.host='proxy.example';
+    assert.deepEqual(makeCore(c,'pipe','/rules').dns['proxy-server-nameserver'],m.dns['proxy-server-nameserver']);
+  }
+});
+
+test('DNS 策略默认 UDP 优先，缺字段旧配置沿用默认，未知策略拒绝保存',()=>{
+  assert.equal(defaults().dnsMode,'udp-tcp');
+  const old=config();delete old.dnsMode;
+  assert.equal(validate(old).dnsMode,'udp-tcp');
+  for(const mode of ['',null,1,'auto','udp,tcp','UDP'])assert.throws(()=>validate({...old,dnsMode:mode}),/DNS 查询方式/);
+  assert.throws(()=>validate({...old,dns:'https://dns.example'}),/DNS 地址必须为 IP/);
 });
 
 module.exports={config};

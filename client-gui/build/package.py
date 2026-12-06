@@ -80,7 +80,7 @@ def make_zip(directory, output):
 def write_notices(source, output, extra):
     """合并许可及修改材料；按原始字节去重，保留文件到内容块的索引。"""
     source, output = pathlib.Path(source), pathlib.Path(output)
-    required = ('mihomo.LICENSE', 'Go.LICENSE', 'SOURCE.txt', 'modules.txt', 'hmflow_tls.go', 'patch-core.py')
+    required = ('mihomo.LICENSE', 'Go.LICENSE', 'SOURCE.txt', 'modules.txt', 'hmflow_tls.go', 'hmflow_dns.go', 'patch-core.py')
     if not source.is_dir() or any(not (source / name).is_file() for name in required):
         raise ValueError('核心许可与源码材料不完整')
     entries = {}
@@ -149,7 +149,7 @@ def package(target, arch):
         plist = app / 'Contents/Info.plist'
         info = plistlib.loads(plist.read_bytes())
         info.update(CFBundleDisplayName='HMengine-Flow', CFBundleName='HMengine-Flow', CFBundleIdentifier='net.hazx.hmengine-flow',
-                    CFBundleExecutable='HMengine-Flow', CFBundleVersion='1.0.4', CFBundleShortVersionString='1.0.4',
+                    CFBundleExecutable='HMengine-Flow', CFBundleVersion='1.0.5', CFBundleShortVersionString='1.0.5',
                     CFBundleIconFile='hmflow.icns', LSMinimumSystemVersion='14.0')
         plist.write_bytes(plistlib.dumps(info))
         (app / 'Contents/MacOS/Electron').rename(app / 'Contents/MacOS/HMengine-Flow')

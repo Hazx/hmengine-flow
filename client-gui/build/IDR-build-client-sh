@@ -18,7 +18,7 @@ git -c http.lowSpeedLimit=1024 -c http.lowSpeedTime=120 fetch --depth 1 origin "
 git checkout --quiet --detach FETCH_HEAD
 [[ $(git rev-parse HEAD) == "${versions[1]}" ]] || { echo '[ERROR] mihomo 提交与锁定值不一致'; exit 1; }
 python3 /workspace/build/patch-core.py /build/mihomo
-gofmt -w main.go adapter/adapter.go adapter/outbound/anytls.go transport/vmess/tls.go transport/vmess/hmflow_tls.go
+gofmt -w main.go adapter/adapter.go adapter/outbound/anytls.go transport/vmess/tls.go transport/vmess/hmflow_tls.go dns/client.go dns/hmflow_dns.go
 go list -mod=readonly -deps . >/dev/null
 go mod verify
 extension=; [[ $TARGET_OS != windows ]] || extension=.exe
@@ -27,7 +27,7 @@ go build -mod=readonly -p "${BUILD_JOBS:-2}" -trimpath -buildvcs=false \
     -o "/build/core/mihomo${extension}" .
 cp LICENSE /build/licenses/mihomo.LICENSE
 cp /usr/local/go/LICENSE /build/licenses/Go.LICENSE
-cp /workspace/build/hmflow_tls.go /workspace/build/patch-core.py /build/licenses/
+cp /workspace/build/hmflow_tls.go /workspace/build/hmflow_dns.go /workspace/build/patch-core.py /build/licenses/
 go list -mod=readonly -deps -f '{{with .Module}}{{.Path}}|{{.Version}}|{{.Dir}}{{end}}' . | sed '/^$/d' | sort -u > /build/licenses/modules.local
 while IFS='|' read -r mod version directory; do
     [[ -n $version && -d $directory ]] || continue
@@ -40,9 +40,9 @@ done < /build/licenses/modules.local
 cut -d '|' -f 1,2 /build/licenses/modules.local > /build/licenses/modules.txt
 rm /build/licenses/modules.local
 cat > /build/licenses/SOURCE.txt <<EOF
-HMengine-Flow 1.0.4
+HMengine-Flow 1.0.5
 mihomo ${versions[0]}: https://github.com/MetaCubeX/mihomo/tree/${versions[1]}
-The included mihomo core is modified for per-AnyTLS certificate roots, SPKI pinning, TLS 1.3, authenticated server-only latency probes without health-state changes, and parent-stdin lifetime monitoring.
+The included mihomo core is modified for per-AnyTLS certificate roots, SPKI pinning, TLS 1.3, authenticated server-only latency probes without health-state changes, ordered UDP/TCP DNS fallback with strict single-transport modes, and parent-stdin lifetime monitoring.
 The corresponding source additions and transformation script are reproduced in THIRD-PARTY-NOTICES.txt and supplied in client-gui/build.
 Electron ${versions[2]}: https://github.com/electron/electron
 Rules: https://github.com/MetaCubeX/meta-rules-dat

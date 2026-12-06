@@ -45,7 +45,7 @@ async function setup() {
   const settings=nodes.get('settings-form').elements;
   nodes.get('upstream-fields').querySelectorAll=()=>['upstreamHost','upstreamPort','upstreamUsername','upstreamPassword'].map(k=>settings[k]);
   const c=defaults();c.lines=[{id:'12345678-1234-1234-1234-123456789012',name:'line',host:'203.0.113.1',port:8443,password:'secret',sni:'server.example',trust:'system'}];c.selected=c.lines[0].id;
-  let state={config:validate(c),running:false,logs:[],rules:{},directory:'/portable',version:'1.0.4'}, saved, onState, onLog;
+  let state={config:validate(c),running:false,logs:[],rules:{},directory:'/portable',version:'1.0.5'}, saved, onState, onLog;
   const flow={onState(fn){onState=fn;},onLog(fn){onLog=fn;},state:async()=>state,save:async raw=>{
     saved=validate(raw);state={...state,config:saved};return state;
   }};
@@ -212,4 +212,18 @@ test('页面切换、状态重绘和无提示操作不提前清除浮层，正�
   assert.equal(popup.hidden,false);assert.equal(text.textContent,content);
   h.advance(3999);assert.equal(popup.classList.contains('leaving'),false);
   h.advance(251);assert.equal(popup.hidden,true);
+});
+
+test('DNS 查询方式在设置页回填和保存，四种选择均持久化且失败保留当前配置',async()=>{
+  const h=await setup(),field=h.settings.dnsMode;
+  assert.equal(field.value,'udp-tcp');
+  for(const mode of ['udp-tcp','tcp-udp','udp','tcp']) {
+    field.value=mode;await submit(h.nodes.get('settings-form'));
+    assert.equal(h.saved.dnsMode,mode);assert.equal(h.config.dnsMode,mode);assert.equal(field.value,mode);
+    h.emit(false);assert.equal(field.value,mode);
+  }
+  h.flow.save=async()=>{throw new Error('DNS reload failed');};
+  field.value='udp';await submit(h.nodes.get('settings-form'));
+  assert.equal(h.config.dnsMode,'tcp');assert.equal(field.value,'udp');
+  assert.equal(h.nodes.get('message-text').textContent,'DNS reload failed');
 });
