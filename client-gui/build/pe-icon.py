@@ -1,10 +1,10 @@
-"""在 Windows PE 中写入图标与中文程序属性，保留清单等其他资源。"""
+"""在 Windows PE 中写入图标与指定程序属性，保留清单等其他资源。"""
 import re
 import struct
 
 
 def version_resource(version):
-    """用项目版本和明确的字段生成唯一的简体中文版本资源。"""
+    """用项目版本和明确的字段生成唯一的英语（美国）版本资源。"""
     if not isinstance(version, str) or not re.fullmatch(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)', version):
         raise ValueError('Windows 版本号必须为三段数字')
     major, minor, revision = map(int, version.split('.'))
@@ -28,15 +28,15 @@ def version_resource(version):
         'FileDescription': '',
         'FileVersion': version,
         'InternalName': 'HMengine-Flow',
-        'LegalCopyright': 'Hazx',
+        'LegalCopyright': '',
         'OriginalFilename': '',
         'ProductName': 'HMengine-Flow',
         'ProductVersion': version,
     }
     strings = [block(key, (value + '\0').encode('utf-16le'), text=True) for key, value in values.items()]
-    table = block('080404B0', children=strings, text=True)
+    table = block('040904B0', children=strings, text=True)
     string_info = block('StringFileInfo', children=[table], text=True)
-    translation = block('Translation', struct.pack('<HH', 0x0804, 1200))
+    translation = block('Translation', struct.pack('<HH', 0x0409, 1200))
     var_info = block('VarFileInfo', children=[translation], text=True)
     # Windows 固定版本使用四个 WORD，末位保留为 0；显示字符串保持 x.x.x。
     version_ms, version_ls = (major << 16) | minor, revision << 16
@@ -103,7 +103,7 @@ def replace_icon(executable, ico, version=None):
     tree = read_tree(0)
     if version_blob is not None:
         # 丢弃上游所有版本 ID/语言，避免保留其他语言下的上游属性。
-        tree[16] = {1: {0x0804: (version_blob, 1200)}}
+        tree[16] = {1: {0x0409: (version_blob, 1200)}}
     total = struct.unpack_from('<H', ico, 4)[0]
     tree[3] = {}
     groups = []

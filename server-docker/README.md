@@ -92,7 +92,7 @@ FLOW_DNS_SERVER | 支持 TCP 查询的 DNS 服务器 IP | IP 地址，不接受�
 FLOW_DNS_PORT | TCP DNS 端口 | `1`~`65535` | `53`
 FLOW_LOG_LEVEL | 内核日志级别 | `info` / `warn` / `error` | `warn`
 FLOW_CONNECT_TIMEOUT | 连接目标服务超时 | 正整数加 `ms` / `s` / `m` / `h` | `10s`
-FLOW_TCP_CONGESTION | TCP 拥塞算法 | `bbr` / `system` | `bbr`
+FLOW_TCP_CONGESTION | TCP 拥塞算法 | `bbr` / `system` | `system`
 FLOW_PADDING_FILE | 自定义填充策略 JSON 文件 | 文件路径 | 空，使用内核默认策略
 TZ | 日志时区 | 系统时区名称 | `Asia/Shanghai`
 
@@ -174,13 +174,13 @@ curl --cacert ./server-cert.pem \
 
 ## BBRv3 拥塞控制
 
-`FLOW_TCP_CONGESTION` 默认 `bbr`，为本程序指定的 TCP socket 选择并回查算法；`system` 不设置此选项，沿用系统默认。默认创建容器示例要求运行节点支持 bbr；需要沿用系统默认时增加 `-e FLOW_TCP_CONGESTION=system`。
+`FLOW_TCP_CONGESTION` 默认 `system`，不为 TCP socket 设置拥塞算法，沿用容器所在网络命名空间的系统默认值。需要显式选择 bbr 时增加 `-e FLOW_TCP_CONGESTION=bbr`，程序会设置并回查算法；默认创建容器示例无需节点提供 bbr。
 
 作用于 AnyTLS 监听及其接受的 TCP 连接、直接访问目标的 TCP 出站。HTTPS 回落共用该监听；DNS 连接使用系统默认，UDP 目标出站不设置 TCP 选项。
 
 Google BBRv3 在 Linux 中的注册名仍为 `bbr`。宿主机实际加载的实现决定其版本，仅看到 `bbr` 名称或较新的内核版本号，不能证明运行的是 v3。项目选择已有实现，不安装内核或模块、不写 sysctl、不修改宿主机路由与队列。最低 TLS、认证、填充及 AnyTLS 通信格式保持一致。
 
-启动配置检查使用临时 TCP socket 验证算法可用性和权限，不建立外部连接；实际拨号及监听设置后回查，并在连接建立和接受时再次检查。算法不可用、无权限或实际值不一致时失败，不自动切换为其他算法。`system` 模式不执行这些算法选择操作。
+显式选择 `bbr` 时，启动配置检查使用临时 TCP socket 验证算法可用性和权限，不建立外部连接；实际拨号及监听设置后回查，并在连接建立和接受时再次检查。算法不可用、无权限或实际值不一致时失败，不自动切换为其他算法。`system` 模式不执行这些算法选择操作。
 
 ### 宿主机配合
 
@@ -295,11 +295,11 @@ python3 tests/test_server.py
 python3 tests/test_healthcheck.py
 ```
 
-测试覆盖密码特殊字符、密码文件边界、认证冲突、多用户、证书匹配、随机证书生成与复用、IPv4/IPv6、TCP 配置、UDP 开关、本地健康检查及构建编排。测试使用内核和 Docker 替身，检查配置生成及脚本逻辑。
+测试覆盖密码特殊字符、密码文件边界、认证冲突、多用户、证书匹配、随机证书生成与复用、IPv4/IPv6、TCP 配置、system 默认及显式 bbr、UDP 开关、本地健康检查及构建编排。测试使用内核和 Docker 替身，检查配置生成及脚本逻辑。
 
 健康检查专项测试覆盖 proc 快照中的监听地址、端口、状态、socket 归属、进程身份及配置路径，并使用真实 TLS 监听复现空连接引起的 EOF，检查被动健康检查不建立连接。原生 `/proc` 集成用例需要内核提供 TCP socket 表；缺少此能力时明确跳过该用例。
 
-如已有通过本项目构建流程制作的带补丁 sing-box，可额外执行真实内核配置检查，节点须能选择默认的 bbr；原版内核不认识新增的 `s3_fallback`、`latency_probe` 和 `tcp_congestion_control` 配置：
+如已有通过本项目构建流程制作的带补丁 sing-box，可额外执行真实内核配置检查，其中显式 bbr 用例要求节点能选择 bbr；原版内核不认识新增的 `s3_fallback`、`latency_probe` 和 `tcp_congestion_control` 配置：
 
 ```shell
 python3 tests/test_server.py --core /path/to/sing-box

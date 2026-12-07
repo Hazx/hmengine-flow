@@ -47,7 +47,7 @@ class ClientTests(unittest.TestCase):
 set -eu
 case "$1" in
   check)
-    if [[ -n ${MOCK_CONGESTION_ERROR:-} ]]; then
+    if [[ -n ${MOCK_CONGESTION_ERROR:-} ]] && jq -e 'any(.. | objects; .tcp_congestion_control? == "bbr")' "$3" >/dev/null; then
       echo "HMFLOW_TCP_CONGESTION:$MOCK_CONGESTION_ERROR: sensitive-test-text" >&2
       exit 1
     fi
@@ -90,7 +90,7 @@ esac
         self.assertEqual(cfg["dns"]["servers"][0]["type"], "tcp")
         self.assertEqual(cfg["dns"]["servers"][0]["server"], "223.5.5.5")
         self.assertEqual(cfg["log"]["level"], "warn")
-        self.assertEqual(cfg["outbounds"][0]["tcp_congestion_control"], "bbr")
+        self.assertNotIn("tcp_congestion_control", cfg["outbounds"][0])
         self.assertTrue(all("tcp_congestion_control" not in inbound for inbound in cfg["inbounds"]))
         self.assertNotIn("insecure", cfg["outbounds"][0]["tls"])
         self.assertEqual((self.flow / "run").stat().st_mode & 0o777, 0o700)
@@ -146,7 +146,7 @@ esac
             self.assertNotIn("domain_resolver", cfg["outbounds"][0])
             self.assertEqual(cfg["outbounds"][1]["type"], "http")
             self.assertNotIn("tcp_congestion_control", cfg["outbounds"][0])
-            self.assertEqual(cfg["outbounds"][1]["tcp_congestion_control"], "bbr")
+            self.assertNotIn("tcp_congestion_control", cfg["outbounds"][1])
         for extra in ({"FLOW_UPSTREAM_HTTP_SERVER": "proxy.test"},
                       {"FLOW_UPSTREAM_HTTP_PORT": "3128"},
                       {"FLOW_UPSTREAM_HTTP_SERVER": "proxy.test", "FLOW_UPSTREAM_HTTP_PORT": "3128", "FLOW_UPSTREAM_HTTP_USERNAME": "u"},
@@ -165,16 +165,24 @@ esac
             self.start(self.env(FLOW_PASSWORD="s", **{key: value}), ok=False)
 
     def test_system_congestion_mode(self):
-        cfg = self.start(self.env(FLOW_PASSWORD="s", FLOW_TCP_CONGESTION="system"))
-        self.assertTrue(all("tcp_congestion_control" not in outbound for outbound in cfg["outbounds"]))
-        cfg = self.start(self.env(FLOW_PASSWORD="s", FLOW_TCP_CONGESTION="system",
+        for extra in ({}, {"FLOW_TCP_CONGESTION": "system"}):
+            for proxy in ({}, {"FLOW_UPSTREAM_HTTP_SERVER": "127.0.0.1", "FLOW_UPSTREAM_HTTP_PORT": "3128"}):
+                cfg = self.start(self.env(FLOW_PASSWORD="s", MOCK_CONGESTION_ERROR="unsupported", **extra, **proxy))
+                self.assertTrue(all("tcp_congestion_control" not in outbound for outbound in cfg["outbounds"]))
+
+    def test_explicit_bbr_congestion_mode(self):
+        cfg = self.start(self.env(FLOW_PASSWORD="s", FLOW_TCP_CONGESTION="bbr"))
+        self.assertEqual(cfg["outbounds"][0]["tcp_congestion_control"], "bbr")
+        cfg = self.start(self.env(FLOW_PASSWORD="s", FLOW_TCP_CONGESTION="bbr",
             FLOW_UPSTREAM_HTTP_SERVER="127.0.0.1", FLOW_UPSTREAM_HTTP_PORT="3128"))
-        self.assertTrue(all("tcp_congestion_control" not in outbound for outbound in cfg["outbounds"]))
+        self.assertNotIn("tcp_congestion_control", cfg["outbounds"][0])
+        self.assertEqual(cfg["outbounds"][1]["tcp_congestion_control"], "bbr")
+        self.assertTrue(all("tcp_congestion_control" not in inbound for inbound in cfg["inbounds"]))
 
     @unittest.skipIf(ARGS.core, "错误标记检查使用内核替身")
     def test_congestion_failure_is_sanitized(self):
         for failure in ("permission", "unavailable", "unsupported", "mismatch"):
-            result = self.start(self.env(FLOW_PASSWORD="s", MOCK_CONGESTION_ERROR=failure), ok=False)
+            result = self.start(self.env(FLOW_PASSWORD="s", FLOW_TCP_CONGESTION="bbr", MOCK_CONGESTION_ERROR=failure), ok=False)
             self.assertIn("bbr", result.stderr)
             self.assertIn("FLOW_TCP_CONGESTION=system", result.stderr)
             self.assertNotIn("sensitive-test-text", result.stderr)

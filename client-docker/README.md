@@ -115,7 +115,7 @@ FLOW_UPSTREAM_HTTP_PASSWORD_FILE | 上游密码文件，与上一项二选一 | 
 FLOW_DNS_SERVER | 解析服务端或上游代理自身地址的 TCP DNS | IP 地址 | `223.5.5.5`
 FLOW_DNS_PORT | TCP DNS 端口 | `1`~`65535` | `53`
 FLOW_CONNECT_TIMEOUT | 建立底层 TCP 连接的超时 | 正整数加 `ms` / `s` / `m` / `h` | `10s`
-FLOW_TCP_CONGESTION | TCP 拥塞算法 | `bbr` / `system` | `bbr`
+FLOW_TCP_CONGESTION | TCP 拥塞算法 | `bbr` / `system` | `system`
 FLOW_LOG_LEVEL | 日志级别 | `info` / `warn` / `error` | `warn`
 TZ | 日志时区 | 系统时区名称 | `Asia/Shanghai`
 
@@ -209,13 +209,13 @@ curl --head --proxy socks5h://127.0.0.1:2080 http://latency.hmengine-flow.invali
 
 ## BBRv3 拥塞控制
 
-`FLOW_TCP_CONGESTION` 默认 `bbr`，为本程序指定的 TCP socket 选择并回查算法；`system` 不设置此选项，沿用系统默认。默认创建容器示例要求运行节点支持 bbr；需要沿用系统默认时增加 `-e FLOW_TCP_CONGESTION=system`。
+`FLOW_TCP_CONGESTION` 默认 `system`，不为 TCP socket 设置拥塞算法，沿用容器所在网络命名空间的系统默认值。需要显式选择 bbr 时增加 `-e FLOW_TCP_CONGESTION=bbr`，程序会设置并回查算法；默认创建容器示例无需节点提供 bbr。
 
 作用于直连服务端的底层 TCP，或启用上游 HTTP CONNECT 时连接上游代理的底层 TCP；本地 HTTP/SOCKS 入口和引导 DNS 使用系统默认。
 
 Google BBRv3 在 Linux 中的注册名仍为 `bbr`。宿主机实际加载的实现决定其版本，仅看到 `bbr` 名称或较新的内核版本号，不能证明运行的是 v3。项目选择已有实现，不安装内核或模块、不写 sysctl、不修改宿主机路由与队列。最低 TLS、认证、填充及 AnyTLS 通信格式保持一致。
 
-启动配置检查使用临时 TCP socket 验证算法可用性和权限，不建立外部连接；实际拨号及监听设置后回查，并在连接建立和接受时再次检查。算法不可用、无权限或实际值不一致时失败，不自动切换为其他算法。`system` 模式不执行这些算法选择操作。
+显式选择 `bbr` 时，启动配置检查使用临时 TCP socket 验证算法可用性和权限，不建立外部连接；实际拨号及监听设置后回查，并在连接建立和接受时再次检查。算法不可用、无权限或实际值不一致时失败，不自动切换为其他算法。`system` 模式不执行这些算法选择操作。
 
 ### 宿主机配合
 
@@ -336,9 +336,9 @@ Linux / WSL 中安装 Python 3、Bash、jq、OpenSSL 后，可执行：
 python3 tests/test_client.py
 ```
 
-测试覆盖默认端口、密码文件和特殊字符、认证互斥、TLS 模式、上游代理、IPv6、UDP 开关、BBR 默认值及 system 模式、错误信息脱敏、配置权限及镜像导出失败处理。测试使用内核和 Docker 替身，检查配置生成及脚本逻辑。
+测试覆盖默认端口、密码文件和特殊字符、认证互斥、TLS 模式、上游代理、IPv6、UDP 开关、system 默认值及显式 BBR 模式、错误信息脱敏、配置权限及镜像导出失败处理。测试使用内核和 Docker 替身，检查配置生成及脚本逻辑。
 
-如已有通过本项目构建流程制作的带补丁 sing-box，可额外执行真实内核配置检查，节点须能选择默认的 bbr：
+如已有通过本项目构建流程制作的带补丁 sing-box，可额外执行真实内核配置检查，其中显式 bbr 用例要求节点能选择 bbr：
 
 ```shell
 python3 tests/test_client.py --core /path/to/sing-box

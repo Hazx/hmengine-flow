@@ -55,7 +55,7 @@ class ServerTests(unittest.TestCase):
 set -eu
 case "$1" in
     check)
-      if [[ -n ${MOCK_CONGESTION_ERROR:-} ]]; then
+      if [[ -n ${MOCK_CONGESTION_ERROR:-} ]] && jq -e 'any(.. | objects; .tcp_congestion_control? == "bbr")' "$3" >/dev/null; then
         echo "HMFLOW_TCP_CONGESTION:$MOCK_CONGESTION_ERROR: sensitive-test-text" >&2
         exit 1
       fi
@@ -102,8 +102,8 @@ esac
         self.assertTrue(rules[1]["ip_is_private"])
         self.assertNotIn("padding_scheme", cfg["inbounds"][0])
         self.assertTrue(cfg["inbounds"][0]["s3_fallback"]["enabled"])
-        self.assertEqual(cfg["inbounds"][0]["tcp_congestion_control"], "bbr")
-        self.assertEqual(cfg["outbounds"][0]["tcp_congestion_control"], "bbr")
+        self.assertNotIn("tcp_congestion_control", cfg["inbounds"][0])
+        self.assertNotIn("tcp_congestion_control", cfg["outbounds"][0])
         self.assertEqual(cfg["inbounds"][0]["tls"]["alpn"], ["http/1.1"])
         self.assertEqual((self.run_dir / "config.json").stat().st_mode & 0o777, 0o600)
 
@@ -123,16 +123,22 @@ esac
         self.start(self.env(FLOW_PASSWORD="test", FLOW_LATENCY_ENABLED="invalid"), ok=False)
 
     def test_system_congestion_mode(self):
-        cfg = self.start(self.env(FLOW_PASSWORD="test", FLOW_TCP_CONGESTION="system"))
-        self.assertNotIn("tcp_congestion_control", cfg["inbounds"][0])
-        self.assertNotIn("tcp_congestion_control", cfg["outbounds"][0])
+        for extra in ({}, {"FLOW_TCP_CONGESTION": "system"}):
+            cfg = self.start(self.env(FLOW_PASSWORD="test", MOCK_CONGESTION_ERROR="unsupported", **extra))
+            self.assertNotIn("tcp_congestion_control", cfg["inbounds"][0])
+            self.assertNotIn("tcp_congestion_control", cfg["outbounds"][0])
         for invalid in ("bbr3", "", "cubic"):
             self.start(self.env(FLOW_PASSWORD="test", FLOW_TCP_CONGESTION=invalid), ok=False)
+
+    def test_explicit_bbr_congestion_mode(self):
+        cfg = self.start(self.env(FLOW_PASSWORD="test", FLOW_TCP_CONGESTION="bbr"))
+        self.assertEqual(cfg["inbounds"][0]["tcp_congestion_control"], "bbr")
+        self.assertEqual(cfg["outbounds"][0]["tcp_congestion_control"], "bbr")
 
     @unittest.skipIf(ARGS.core, "错误标记检查使用内核替身")
     def test_congestion_failure_is_sanitized(self):
         for failure in ("permission", "unavailable", "unsupported", "mismatch"):
-            result = self.start(self.env(FLOW_PASSWORD="test", MOCK_CONGESTION_ERROR=failure), ok=False)
+            result = self.start(self.env(FLOW_PASSWORD="test", FLOW_TCP_CONGESTION="bbr", MOCK_CONGESTION_ERROR=failure), ok=False)
             self.assertIn("bbr", result.stderr)
             self.assertIn("FLOW_TCP_CONGESTION=system", result.stderr)
             self.assertNotIn("sensitive-test-text", result.stderr)

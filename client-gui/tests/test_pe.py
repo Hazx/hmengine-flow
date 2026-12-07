@@ -1,4 +1,4 @@
-"""验证中文 PE 属性、版本同步及图标/清单资源保留；不执行 PE 文件。"""
+"""验证 PE 属性、版本同步及图标/清单资源保留；不执行 PE 文件。"""
 import ctypes
 import importlib.util
 import pathlib
@@ -138,7 +138,7 @@ def version_block(data, start=0):
 
 def expected(version):
     return {'CompanyName': '', 'FileDescription': '', 'FileVersion': version,
-            'InternalName': 'HMengine-Flow', 'LegalCopyright': 'Hazx', 'OriginalFilename': '',
+            'InternalName': 'HMengine-Flow', 'LegalCopyright': '', 'OriginalFilename': '',
             'ProductName': 'HMengine-Flow', 'ProductVersion': version}
 
 
@@ -151,10 +151,10 @@ class PEResources(unittest.TestCase):
             fixed = struct.unpack('<13I', root['value'])
             self.assertEqual(fixed[:6], (0xFEEF04BD, 0x10000, ms, ls, ms, ls))
             tables = root['children']['StringFileInfo']['children']
-            self.assertEqual(set(tables), {'080404B0'})
-            strings = {k: v['value'].decode('utf-16le').rstrip('\0') for k, v in tables['080404B0']['children'].items()}
+            self.assertEqual(set(tables), {'040904B0'})
+            strings = {k: v['value'].decode('utf-16le').rstrip('\0') for k, v in tables['040904B0']['children'].items()}
             self.assertEqual(strings, expected(version))
-            self.assertEqual(root['children']['VarFileInfo']['children']['Translation']['value'], struct.pack('<HH', 0x0804, 1200))
+            self.assertEqual(root['children']['VarFileInfo']['children']['Translation']['value'], struct.pack('<HH', 0x0409, 1200))
 
     def test_invalid_versions_are_rejected(self):
         for version in ['', None, 1, '1.0', '1.0-r8', '1.0.8.0', '01.0.8', '-1.0.8', '65536.0.0', '1.2.65536', '1.0.8\n']:
@@ -172,8 +172,8 @@ class PEResources(unittest.TestCase):
                     for kind in (10, 24):
                         self.assertEqual(after[kind], before[kind])
                     self.assertEqual(set(after[16]), {1})
-                    self.assertEqual(set(after[16][1]), {0x0804})
-                    self.assertEqual(after[16][1][0x0804], (pe.version_resource('1.0.8'), 1200))
+                    self.assertEqual(set(after[16][1]), {0x0409})
+                    self.assertEqual(after[16][1][0x0409], (pe.version_resource('1.0.8'), 1200))
                     total = struct.unpack_from('<H', ico, 4)[0]
                     self.assertEqual(len(after[3]), total)
                     for i in range(total):
@@ -220,9 +220,9 @@ class PEResources(unittest.TestCase):
                 self.assertGreaterEqual(count, 52)
                 self.assertEqual(struct.unpack('<6I', ctypes.string_at(ptr, 24)), (0xFEEF04BD, 0x10000, 0x10000, 0x80000, 0x10000, 0x80000))
                 ptr, count = query('\\VarFileInfo\\Translation')
-                self.assertEqual(ctypes.string_at(ptr, count), struct.pack('<HH', 0x0804, 1200))
+                self.assertEqual(ctypes.string_at(ptr, count), struct.pack('<HH', 0x0409, 1200))
                 for key, value in expected('1.0.8').items():
-                    ptr, count = query('\\StringFileInfo\\080404B0\\' + key)
+                    ptr, count = query('\\StringFileInfo\\040904B0\\' + key)
                     self.assertEqual(ctypes.wstring_at(ptr, count).rstrip('\0'), value)
 
 

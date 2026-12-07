@@ -21,6 +21,6 @@ Docker 客户端同时提供 HTTP（默认 2079）和 SOCKS5（默认 2080）入
 
 具体组件版本、运行参数、构建命令及验证说明见各模块 README。
 
-Docker 两端默认为传输连接选择 `bbr`，配合提供 BBRv3 实现的 Linux 宿主机使用；可通过 `FLOW_TCP_CONGESTION=system` 沿用系统默认。算法选择、出口队列及宿主机配合要求见两端 README 的 BBRv3 说明。
+Docker 两端默认使用 `FLOW_TCP_CONGESTION=system`，沿用容器所在网络命名空间的系统 TCP 拥塞算法；可通过 `FLOW_TCP_CONGESTION=bbr` 显式选择 bbr，配合提供 BBRv3 实现的 Linux 宿主机使用。算法选择、出口队列及宿主机配合要求见两端 README 的 BBRv3 说明。
 
 桌面客户端使用 Electron + mihomo，提供多线路、托盘、系统代理、自动更新的规则分流、局域网共享及便携多开。默认在 `2079` 共用 HTTP/SOCKS5 端口；全部构建工作在 Docker 内完成，通过系统和 CPU 架构参数选择 Windows、Linux 或 macOS 的 ZIP 产物，构建工具链镜像保留复用。
