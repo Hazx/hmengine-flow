@@ -1,7 +1,7 @@
 #!/bin/bash
 ## 上游构建依赖锁定；项目版本与组件版本独立管理。
-sing_box_version=1.14.7
-sing_box_commit=36c518d82febfc36a2ce65ab5557ab14948e9afa
+sing_box_version=1.14.8
+sing_box_commit=b5576563db0e9cd475f2140d40c269e99dab0085
 go_version=1.27.4
 go_sha256_amd64=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840
 go_sha256_arm64=3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92

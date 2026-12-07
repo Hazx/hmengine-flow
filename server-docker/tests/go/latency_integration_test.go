@@ -61,6 +61,7 @@ func (r *probeRouter) RoutePacketConnectionEx(_ context.Context, conn N.PacketCo
 		}
 		for {
 			packet := buf.NewPacket()
+			packet.Resize(N.CalculateFrontHeadroom(conn), 0)
 			destination, err := conn.ReadPacket(packet)
 			if err != nil {
 				packet.Release()

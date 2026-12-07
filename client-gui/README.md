@@ -4,7 +4,7 @@ HMengine-Flow 桌面客户端使用 Electron 提供操作界面、使用 mihomo 
 
 [返回项目介绍](../README.md) · [服务端说明](../server-docker/README.md) · [Docker 客户端说明](../client-docker/README.md)
 
-项目版本：`1.0.8`。
+项目版本：`1.1.0`。
 
 操作结果与错误提示显示在窗口内容区右上角，宽度随文字调整，最多占内容区的三分之二，长文字自动换行。提示显示 5 秒后渐隐，鼠标悬停时暂停计时，移开后继续；也可点击右上角的 × 关闭。新提示替换当前提示并重新计时。
 
@@ -12,7 +12,7 @@ HMengine-Flow 桌面客户端使用 Electron 提供操作界面、使用 mihomo 
 
 组件 | 版本或来源
 ---|---
-Electron | 45.6.0
+Electron | 45.6.1
 mihomo | 1.19.34，提交 `0455d0d28c4526937380505153e65a843d8612e8`
 Go | 1.27.4
 Node.js（构建工具） | 24.23.0
@@ -117,7 +117,7 @@ macOS 应用包含临时签名，不包含 Developer ID 签名和 Apple 公证�
 复制整个程序目录即可建立独立实例。各实例需设置不同端口，并分别保存线路、规则和偏好。同一目录重复启动会打开已有窗口。系统代理是当前用户的共享设置，同一时间仅允许一个实例接管。
 
 ```text
-HMengine-Flow-1.0.8-<系统>-<架构>/
+HMengine-Flow-1.1.0-<系统>-<架构>/
 ├── 程序及 Electron 运行文件
 ├── README.md
 ├── THIRD-PARTY-NOTICES.txt  # 许可、版权、组件清单及源码修改材料
@@ -185,8 +185,8 @@ docker image rm '具体的构建镜像名:标签'
 产物写入 `output/`，例如：
 
 ```text
-HMengine-Flow-1.0.8-windows-amd64.zip
-HMengine-Flow-1.0.8-windows-amd64.zip.sha256
+HMengine-Flow-1.1.0-windows-amd64.zip
+HMengine-Flow-1.1.0-windows-amd64.zip.sha256
 ```
 
 运行目录只包含应用、核心、规则快照及许可证，不包含编译器、APT 下载包、源码缓存或构建代理配置。

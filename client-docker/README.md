@@ -10,17 +10,17 @@
 
 对应镜像及版本：
 
-- 客户端：`hazx/hmengine-flow:client-1.1-r0`
+- 客户端：`hazx/hmengine-flow:client-1.2-r0`
 
 # 组件版本
 
-- sing-box：`1.14.7`，源码提交 `36c518d82febfc36a2ce65ab5557ab14948e9afa`，附加 HMengine-Flow TCP 拥塞控制及 HTTP 连接生命周期补丁
-- HTTP 协议源码：sing `v0.9.7-0.20261130041537-fdbcdfd4788f`，在独立副本中修正普通 HTTP 请求完成后的连接收尾
+- sing-box：`1.14.8`，源码提交 `b5576563db0e9cd475f2140d40c269e99dab0085`，附加 HMengine-Flow TCP 拥塞控制及 HTTP 连接生命周期补丁
+- HTTP 协议源码：sing `v0.9.7-0.20261206004712-46da6330808e`，在独立副本中修正普通 HTTP 请求完成后的连接收尾
 - Go 编译工具链：`1.27.4`，官方 Linux 发行包按 SHA-256 校验
 - 编译环境和最终运行环境基础镜像：`ubuntu:resolute-20261123`
 - APT 源：清华大学镜像站，amd64 使用 `ubuntu`，arm64 使用 `ubuntu-ports`
 
-上游来源：[sing-box](https://github.com/SagerNet/sing-box/releases/tag/v1.14.7)、[Go](https://go.dev/dl/)。具体锁定值见 `build/IDR-buildvar-sh`。APT 软件包由 resolute 仓库解析安装，未锁定仓库快照，不承诺每次构建的字节级一致性。
+上游来源：[sing-box](https://github.com/SagerNet/sing-box/releases/tag/v1.14.8)、[Go](https://go.dev/dl/)。具体锁定值见 `build/IDR-buildvar-sh`。APT 软件包由 resolute 仓库解析安装，未锁定仓库快照，不承诺每次构建的字节级一致性。
 
 # 使用镜像
 
@@ -58,7 +58,7 @@ docker run -d \
     -e FLOW_TLS_SERVER_NAME=证书中的server_name \
     -e FLOW_TLS_CERT_FILE=/flow_client/certs/server.pem \
     -e FLOW_LISTEN=127.0.0.1 \
-    hazx/hmengine-flow:client-1.1-r0
+    hazx/hmengine-flow:client-1.2-r0
 ```
 
 示例使用 Linux host 网络，无需设置 `-p`，应用可直接访问协商出的 UDP 中继端口。`FLOW_LISTEN=127.0.0.1` 仅允许宿主机本地访问；局域网访问时改为 `0.0.0.0` 或指定网卡地址，并配置本地认证和防火墙规则。
@@ -271,7 +271,7 @@ bash build.sh
 bash build.sh 8
 ```
 
-构建完成后将输出至 `output/` 目录，文件名为 `hmengine-flow-client-1.1-r0-<架构>.tar.gz`。成品镜像保留在本地 Docker 引擎。
+构建完成后将输出至 `output/` 目录，文件名为 `hmengine-flow-client-1.2-r0-<架构>.tar.gz`。成品镜像保留在本地 Docker 引擎。
 
 ## 构建代理
 
@@ -300,7 +300,7 @@ Go 官方工具链包验证固定 SHA-256，模块使用 `GOPROXY=https://proxy.
 ```shell
 CGO_ENABLED=0 GOTOOLCHAIN=local \
 go build -mod=readonly -p "${BUILD_JOBS:-2}" -trimpath -buildvcs=false \
-    -ldflags "-s -w -buildid= -checklinkname=0 -X github.com/sagernet/sing-box/constant.Version=1.14.7" \
+    -ldflags "-s -w -buildid= -checklinkname=0 -X github.com/sagernet/sing-box/constant.Version=1.14.8" \
     -o /out/sing-box ./cmd/sing-box
 ```
 
@@ -320,9 +320,9 @@ go build -mod=readonly -p "${BUILD_JOBS:-2}" -trimpath -buildvcs=false \
 构建后检查实际体积和文件：
 
 ```shell
-docker image inspect hazx/hmengine-flow:client-1.1-r0 --format '{{.Size}}'
-docker history hazx/hmengine-flow:client-1.1-r0
-docker run --rm --entrypoint bash hazx/hmengine-flow:client-1.1-r0 -c \
+docker image inspect hazx/hmengine-flow:client-1.2-r0 --format '{{.Size}}'
+docker history hazx/hmengine-flow:client-1.2-r0
+docker run --rm --entrypoint bash hazx/hmengine-flow:client-1.2-r0 -c \
     'du -sh /flow_client /var/lib/apt/lists /var/cache/apt/archives; command -v go git gcc || true'
 ```
 
@@ -349,7 +349,7 @@ python3 tests/test_client.py --core /path/to/sing-box
 真实内核联调需要锁定的干净源码、Go 工具链及模块缓存或网络访问：
 
 ```shell
-git clone --depth 1 --branch v1.14.7 https://github.com/SagerNet/sing-box.git /tmp/sing-box-tests
+git clone --depth 1 --branch v1.14.8 https://github.com/SagerNet/sing-box.git /tmp/sing-box-tests
 GOMAXPROCS=2 python3 tests/check_client.py --source /tmp/sing-box-tests
 ```
 

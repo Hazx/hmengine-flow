@@ -10,16 +10,16 @@
 
 对应镜像及版本：
 
-- 服务端：`hazx/hmengine-flow:server-1.1-r0`
+- 服务端：`hazx/hmengine-flow:server-1.2-r0`
 
 # 组件版本
 
-- sing-box：`1.14.7`，源码提交 `36c518d82febfc36a2ce65ab5557ab14948e9afa`，附加 HMengine-Flow TCP 拥塞控制、S3 回落、隧道内测速及 UDP 逐包目标检查
+- sing-box：`1.14.8`，源码提交 `b5576563db0e9cd475f2140d40c269e99dab0085`，附加 HMengine-Flow TCP 拥塞控制、S3 回落、隧道内测速及 UDP 逐包目标检查
 - Go 编译工具链：`1.27.4`，官方 Linux 发行包按 SHA-256 校验
 - 编译环境和最终运行环境基础镜像：`ubuntu:resolute-20261123`
 - APT 源：清华大学镜像站，amd64 使用 `ubuntu`，arm64 使用 `ubuntu-ports`
 
-上游来源：[sing-box](https://github.com/SagerNet/sing-box/releases/tag/v1.14.7)、[Go](https://go.dev/dl/)。具体锁定值见 `build/IDR-buildvar-sh`。APT 软件包由 resolute 仓库解析安装，未锁定仓库快照，不承诺每次构建的字节级一致性。
+上游来源：[sing-box](https://github.com/SagerNet/sing-box/releases/tag/v1.14.8)、[Go](https://go.dev/dl/)。具体锁定值见 `build/IDR-buildvar-sh`。APT 软件包由 resolute 仓库解析安装，未锁定仓库快照，不承诺每次构建的字节级一致性。
 
 # 使用镜像
 
@@ -59,7 +59,7 @@ docker run -d \
     -v /path/to/hmengine-flow/certs:/flow_server/certs \
     -e FLOW_PASSWORD=你的密码 \
     -e TZ=Asia/Shanghai \
-    hazx/hmengine-flow:server-1.1-r0
+    hazx/hmengine-flow:server-1.2-r0
 ```
 
 如使用已有证书，在相同示例中增加 `-e FLOW_TLS_MODE=file`，并将证书目录改为只读挂载。该模式要求目录中已有有效证书链和对应私钥，不会自动生成证书。
@@ -262,7 +262,7 @@ bash build.sh 8
 ```shell
 CGO_ENABLED=0 GOTOOLCHAIN=local \
 go build -mod=readonly -p "${BUILD_JOBS:-2}" -trimpath -buildvcs=false \
-    -ldflags "-s -w -buildid= -checklinkname=0 -X github.com/sagernet/sing-box/constant.Version=1.14.7" \
+    -ldflags "-s -w -buildid= -checklinkname=0 -X github.com/sagernet/sing-box/constant.Version=1.14.8" \
     -o /out/sing-box ./cmd/sing-box
 ```
 
@@ -280,9 +280,9 @@ go build -mod=readonly -p "${BUILD_JOBS:-2}" -trimpath -buildvcs=false \
 由使用者构建后检查实际体积：
 
 ```shell
-docker image inspect hazx/hmengine-flow:server-1.1-r0 --format '{{.Size}}'
-docker history hazx/hmengine-flow:server-1.1-r0
-docker run --rm --entrypoint bash hazx/hmengine-flow:server-1.1-r0 -c \
+docker image inspect hazx/hmengine-flow:server-1.2-r0 --format '{{.Size}}'
+docker history hazx/hmengine-flow:server-1.2-r0
+docker run --rm --entrypoint bash hazx/hmengine-flow:server-1.2-r0 -c \
     'du -sh /flow_server /var/lib/apt/lists /var/cache/apt/archives; command -v go git gcc || true'
 ```
 
@@ -308,7 +308,7 @@ python3 tests/test_server.py --core /path/to/sing-box
 回落源码、补丁与真实 AnyTLS/TLS 的测试方式如下。先取得干净的锁定源码工作区，再运行临时测试；需要 Git、Go 工具链和 Go 模块网络访问或缓存：
 
 ```shell
-git clone --depth 1 --branch v1.14.7 https://github.com/SagerNet/sing-box.git /tmp/sing-box-tests
+git clone --depth 1 --branch v1.14.8 https://github.com/SagerNet/sing-box.git /tmp/sing-box-tests
 GOMAXPROCS=2 python3 tests/check_fallback.py --source /tmp/sing-box-tests
 ```
 

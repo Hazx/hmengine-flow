@@ -15,7 +15,7 @@ import zipfile
 
 CLIENT = Path(__file__).resolve().parents[1]
 SERVER = CLIENT.parent / "server-docker"
-PIN = "36c518d82febfc36a2ce65ab5557ab14948e9afa"
+PIN = "b5576563db0e9cd475f2140d40c269e99dab0085"
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--source", required=True, type=Path, help="锁定提交的干净 sing-box Git 源码目录")
 parser.add_argument("--run", default=".", help="Go 测试名称正则表达式")

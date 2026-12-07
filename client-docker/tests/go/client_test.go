@@ -96,6 +96,7 @@ func (r *fixtureRouter) RoutePacketConnectionEx(_ context.Context, conn N.Packet
 		}
 		for {
 			buffer := buf.NewPacket()
+			buffer.Resize(N.CalculateFrontHeadroom(conn), 0)
 			destination, err := conn.ReadPacket(buffer)
 			if err != nil {
 				buffer.Release()
@@ -114,7 +115,7 @@ func (r *fixtureRouter) RoutePacketConnectionEx(_ context.Context, conn N.Packet
 			}
 			_ = udp.SetDeadline(time.Now().Add(time.Second))
 			_, err = udp.Write(buffer.Bytes())
-			buffer.Reset()
+			buffer.Resize(N.CalculateFrontHeadroom(conn), 0)
 			var response [2048]byte
 			if err == nil {
 				var n int
@@ -246,6 +247,14 @@ type runningClient struct{ httpAddress, socksAddress string }
 // 测试专用：隐藏优化读取接口，保留普通 PacketConn 读写，适配 WSL 1。
 type portableUDPTracker struct{ adapter.ConnectionTracker }
 type portableUDPPacketConn struct{ N.PacketConn }
+
+func (c *portableUDPPacketConn) FrontHeadroom() int {
+	return N.CalculateFrontHeadroom(c.PacketConn)
+}
+
+func (c *portableUDPPacketConn) RearHeadroom() int {
+	return N.CalculateRearHeadroom(c.PacketConn)
+}
 
 func (c *portableUDPPacketConn) Timeout() time.Duration {
 	if timeout, ok := common.Cast[canceler.PacketConn](c.PacketConn); ok {
@@ -517,7 +526,10 @@ func TestDockerClientUDPOverTCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer packet.Close()
-	if err = packet.WritePacket(buf.As([]byte("tcp-local")), M.ParseSocksaddr("udp.test:53")); err != nil {
+	payload := buf.NewPacket()
+	payload.Resize(N.CalculateFrontHeadroom(packet), 0)
+	_, _ = payload.Write([]byte("tcp-local"))
+	if err = packet.WritePacket(payload, M.ParseSocksaddr("udp.test:53")); err != nil {
 		t.Fatal(err)
 	}
 	buffer := buf.NewPacket()

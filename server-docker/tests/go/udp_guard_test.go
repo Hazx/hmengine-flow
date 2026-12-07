@@ -2,6 +2,7 @@ package anytls
 
 import (
 	"context"
+	"net"
 	"net/netip"
 	"testing"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/sagernet/sing/common/buf"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
+	"github.com/sagernet/sing/common/uot"
 )
 
 type udpPacketSequence struct {
@@ -79,5 +81,22 @@ func TestUDPGuardChecksLaterPacketsAndDNS(t *testing.T) {
 	destination, err := guard.ReadPacket(buffer)
 	if err != nil || destination.IsFqdn() || destination.Addr.String() != "8.8.8.8" {
 		t.Fatalf("DNS target was not fixed to its checked IP: %v %v", destination, err)
+	}
+}
+
+func TestUDPGuardPreservesUoTHeadroom(t *testing.T) {
+	for _, connected := range []bool{false, true} {
+		left, right := net.Pipe()
+		underlying := uot.NewConn(left, uot.Request{IsConnect: connected})
+		guard := &guardedUDPPacketConn{PacketConn: underlying}
+		want := N.CalculateFrontHeadroom(underlying)
+		if got := N.CalculateFrontHeadroom(guard); want == 0 || got != want {
+			t.Fatalf("connected=%v: headroom=%d, want %d", connected, got, want)
+		}
+		if got, want := N.CalculateRearHeadroom(guard), N.CalculateRearHeadroom(underlying); got != want {
+			t.Fatalf("rear headroom=%d, want %d", got, want)
+		}
+		left.Close()
+		right.Close()
 	}
 }

@@ -91,3 +91,12 @@ func (c *guardedUDPPacketConn) ReadPacket(buffer *buf.Buffer) (M.Socksaddr, erro
 	}
 	return destination.Unwrap(), nil
 }
+
+// 仅传递缓冲区空间要求，不暴露可绕过逐包目标检查的底层读取器。
+func (c *guardedUDPPacketConn) FrontHeadroom() int {
+	return N.CalculateFrontHeadroom(c.PacketConn)
+}
+
+func (c *guardedUDPPacketConn) RearHeadroom() int {
+	return N.CalculateRearHeadroom(c.PacketConn)
+}

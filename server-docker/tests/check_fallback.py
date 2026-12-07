@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 
 SERVER = Path(__file__).resolve().parents[1]
-PIN = "36c518d82febfc36a2ce65ab5557ab14948e9afa"
+PIN = "b5576563db0e9cd475f2140d40c269e99dab0085"
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--source", required=True, type=Path, help="锁定版本的干净 Git 源码目录")
 parser.add_argument("--require-bbr", action="store_true", help="缺少原生 BBR socket 支持时测试失败")
