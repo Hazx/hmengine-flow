@@ -94,9 +94,17 @@ let editorCloseTimer = null, editorReturnTarget = null, editorReturnLineID = '';
 function editorFocusables() {
   return [...$('line-editor').querySelectorAll('button,input,select,textarea,[tabindex]')].filter(x => !x.disabled && x.getClientRects().length);
 }
+function setPasswordVisible(visible) {
+  $('line-editor').elements.password.type = visible ? 'text' : 'password';
+  const toggle = $('toggle-line-password');
+  toggle.setAttribute('aria-pressed', String(visible));
+  toggle.setAttribute('aria-label', visible ? '隐藏密码' : '显示密码');
+  toggle.title = visible ? '隐藏密码' : '显示密码';
+}
 function closeEditor(saved = false) {
   const modal = $('line-modal');
   if (modal.hidden || editorCloseTimer !== null || (busy && !saved)) return;
+  setPasswordVisible(false);
   modal.classList.add('leaving');
   const duration = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 180;
   editorCloseTimer = setTimeout(() => {
@@ -128,7 +136,7 @@ async function editLine(line, trigger = document.activeElement) {
   editing = line?.id || await window.flow.newID(); certificate = line?.certificate || '';
   clearTimeout(editorCloseTimer); editorCloseTimer = null;
   editorReturnTarget = trigger; editorReturnLineID = line?.id || '';
-  const form = $('line-editor'); form.reset();
+  const form = $('line-editor'); form.reset(); setPasswordVisible(false);
   for (const k of ['name','host','port','password','sni','trust','pin']) if (line && line[k] !== undefined) form.elements[k].value = line[k];
   $('editor-title').textContent = line ? `编辑线路：${line.name}` : '添加线路'; $('cert-summary').textContent = certificate ? '已导入证书' : '未导入证书';
   form.hidden = false; trustFields(); form.scrollTop = 0;
@@ -151,6 +159,10 @@ for (const nav of document.querySelectorAll('[data-tab]')) nav.onclick = () => {
 };
 $('add-line').onclick = () => task(() => editLine(null, $('add-line')));
 $('cancel-line').onclick = () => closeEditor();
+$('toggle-line-password').onclick = () => {
+  if (busy || $('line-modal').hidden || editorCloseTimer !== null) return;
+  setPasswordVisible($('line-editor').elements.password.type === 'password');
+};
 $('line-editor').elements.trust.onchange = trustFields;
 $('settings-form').elements.upstreamEnabled.onchange = upstreamFields;
 $('import-cert').onclick = () => task(async () => { const result = await window.flow.importCertificate(); if (result) { certificate = result.pem; $('line-editor').elements.pin.value = result.pin; if (!$('line-editor').elements.sni.value && result.serverName) $('line-editor').elements.sni.value = result.serverName; $('cert-summary').textContent = result.subject; } });

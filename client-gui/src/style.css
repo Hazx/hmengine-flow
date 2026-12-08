@@ -76,3 +76,13 @@ button:focus-visible{outline:2px solid #79a2ed;outline-offset:2px}
 [hidden]{display:none!important}
 :root .line>div:first-child{min-width:0}
 .line h3,.line p{overflow-wrap:anywhere}
+
+.password-field{display:flex;flex-direction:column;gap:8px;min-width:0}
+.password-control{position:relative;min-width:0}
+.password-control input{display:block;width:100%;padding-right:48px}
+.password-toggle{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:32px;height:32px;padding:6px;display:grid;place-items:center;border:0;background:transparent;color:#6b7c94}
+.password-toggle:hover{background:#edf3fc;color:#2868dd}
+.password-toggle:focus-visible{outline:2px solid #7aa2ea;outline-offset:1px}
+.password-toggle svg{width:20px;height:20px;grid-area:1/1}
+.password-toggle .password-eye-open,.password-toggle[aria-pressed="true"] .password-eye-closed{display:none}
+.password-toggle[aria-pressed="true"] .password-eye-open{display:block}

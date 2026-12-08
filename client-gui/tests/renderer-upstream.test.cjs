@@ -29,6 +29,7 @@ async function setup() {
   function disconnect(node) {node.isConnected=false;for(const child of node.children)disconnect(child);}
   function element() { const node={ value:'',textContent:'',className:'',hidden:false,checked:false,disabled:false,hovered:false,inert:false,isConnected:true,dataset:{},
     children:[],append(...nodes){for(const n of nodes){n.parentNode=this;this.children.push(n);}},replaceChildren(){for(const n of this.children)disconnect(n);this.children=[];},
+    setAttribute(name,value){this.attributes??={};this.attributes[name]=String(value);},getAttribute(name){return this.attributes?.[name]??null;},
     reset(){},scrollIntoView(){},matches(selector){return selector===':hover'&&this.hovered;},
     focus(){document.activeElement=this;for(const listener of listeners.get('focusin')||[])listener({target:this});},
     contains(other){for(let n=other;n;n=n.parentNode)if(n===this)return true;return false;},
@@ -49,15 +50,15 @@ async function setup() {
     nodes.get(id).elements=Object.fromEntries([...body.matchAll(/\bname="([^"]+)"/g)].map(match=>[match[1],element()]));
     for(const field of Object.values(nodes.get(id).elements))field.parentNode=nodes.get(id);
   }
-  const editor=nodes.get('line-editor'),lineSave=element();lineSave.parentNode=editor;nodes.get('cancel-line').parentNode=editor;
+  const editor=nodes.get('line-editor'),lineSave=element();lineSave.parentNode=editor;nodes.get('cancel-line').parentNode=editor;nodes.get('toggle-line-password').parentNode=editor;
   nodes.get('import-cert').parentNode=nodes.get('certificate-fields');nodes.get('certificate-fields').parentNode=editor;
   nodes.get('pin-fields').parentNode=editor;editor.elements.pin.parentNode=nodes.get('pin-fields');
   editor.reset=()=>{for(const [name,field] of Object.entries(editor.elements))field.value=name==='port'?'8443':name==='trust'?'certificate':'';};
-  editor.querySelectorAll=()=>[...Object.values(editor.elements),nodes.get('import-cert'),nodes.get('cancel-line'),lineSave];
+  editor.querySelectorAll=()=>[...Object.values(editor.elements),nodes.get('toggle-line-password'),nodes.get('import-cert'),nodes.get('cancel-line'),lineSave];
   const settings=nodes.get('settings-form').elements;
   nodes.get('upstream-fields').querySelectorAll=()=>['upstreamHost','upstreamPort','upstreamUsername','upstreamPassword'].map(k=>settings[k]);
   const c=defaults();c.lines=[{id:'12345678-1234-1234-1234-123456789012',name:'line',host:'203.0.113.1',port:8443,password:'secret',sni:'server.example',trust:'system'}];c.selected=c.lines[0].id;
-  let state={config:validate(c),running:false,logs:[],rules:{},directory:'/portable',version:'1.1.3'}, saved, onState, onLog, onNotice;
+  let state={config:validate(c),running:false,logs:[],rules:{},directory:'/portable',version:'1.1.4'}, saved, onState, onLog, onNotice;
   const flow={newID:async()=>'22345678-1234-1234-1234-123456789012',onNotice(fn){onNotice=fn;},onState(fn){onState=fn;},onLog(fn){onLog=fn;},state:async()=>state,save:async raw=>{
     saved=validate(raw);state={...state,config:saved};return state;
   }};
@@ -312,4 +313,36 @@ test('后台重试通知复用浮动提示和五秒渐退，不插入页面正�
   assert.equal(h.nodes.get('message-text').textContent,'线路连接失败，5 秒后进行第 1/3 次重试');assert.equal(h.nodes.get('message').hidden,false);
   h.advance(5000);assert.equal(h.nodes.get('message').classList.contains('leaving'),true);h.advance(250);assert.equal(h.nodes.get('message').hidden,true);
   h.notice('线路已恢复连接',true);assert.equal(h.nodes.get('message').className,'success');
+});
+
+
+test('服务密码默认隐藏，眼睛按钮切换明文和可访问状态，不修改输入',async()=>{
+  const h=await setup();await vm.runInContext('editLine(state.config.lines[0])',h.context);
+  const input=h.nodes.get('line-editor').elements.password,toggle=h.nodes.get('toggle-line-password');
+  assert.equal(input.value,'secret');assert.equal(input.type,'password');assert.equal(toggle.getAttribute('aria-pressed'),'false');
+  assert.equal(toggle.getAttribute('aria-label'),'显示密码');assert.equal(toggle.title,'显示密码');
+  toggle.onclick();assert.equal(input.type,'text');assert.equal(input.value,'secret');assert.equal(toggle.getAttribute('aria-pressed'),'true');
+  assert.equal(toggle.getAttribute('aria-label'),'隐藏密码');assert.equal(h.saved,undefined);
+  toggle.onclick();assert.equal(input.type,'password');assert.equal(input.value,'secret');
+});
+
+test('添加保存后重新编辑可显示原服务密码，每次打开及关闭立即恢复隐藏',async()=>{
+  const h=await setup();await h.nodes.get('add-line').onclick();const form=h.nodes.get('line-editor');
+  form.elements.name.value='new';form.elements.host.value='server.example';form.elements.trust.value='system';form.elements.password.value='Saved<&密码';
+  h.nodes.get('toggle-line-password').onclick();assert.equal(form.elements.password.type,'text');
+  await submit(form);assert.equal(form.elements.password.type,'password');h.advance(180);
+  await vm.runInContext('editLine(state.config.lines.find(l=>l.name==="new"))',h.context);
+  assert.equal(form.elements.password.type,'password');assert.equal(form.elements.password.value,'Saved<&密码');
+  h.nodes.get('toggle-line-password').onclick();assert.equal(form.elements.password.type,'text');
+  h.nodes.get('cancel-line').onclick();assert.equal(form.elements.password.type,'password');h.advance(180);assert.equal(form.elements.password.value,'');
+  await h.nodes.get('add-line').onclick();assert.equal(form.elements.password.type,'password');assert.equal(form.elements.password.value,'');
+});
+
+test('密码切换在保存忙状态和关闭动画中不生效，失败时保留原输入',async()=>{
+  const h=await setup();await vm.runInContext('editLine(state.config.lines[0])',h.context);
+  const input=h.nodes.get('line-editor').elements.password,toggle=h.nodes.get('toggle-line-password');
+  let reject;h.flow.save=()=>new Promise((_resolve,fail)=>{reject=fail;});
+  const pending=submit(h.nodes.get('line-editor'));toggle.onclick();assert.equal(input.type,'password');
+  reject(new Error('save failed'));await pending;assert.equal(input.value,'secret');assert.equal(h.nodes.get('line-modal').hidden,false);
+  toggle.onclick();assert.equal(input.type,'text');h.nodes.get('cancel-line').onclick();toggle.onclick();assert.equal(input.type,'password');
 });
