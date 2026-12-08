@@ -43,7 +43,7 @@ function log(level, message) {
   if (win && !win.isDestroyed()) win.webContents.send('flow:log', entry);
 }
 function serialize(task) { const pending = queue.then(task); queue = pending.catch(() => {}); return pending; }
-function state() { return { config: store.config, running: core.running, rules: rules.status(), directory: root, logs, version: '1.2.0' }; }
+function state() { return { config: store.config, running: core.running, rules: rules.status(), directory: root, logs, version: '1.2.1' }; }
 function notify() { refreshTray(); if (win && !win.isDestroyed()) win.webContents.send('flow:state', state()); }
 function showWindow() { if (win) { win.show(); if (win.isMinimized()) win.restore(); win.focus(); } }
 async function openLogDirectory() {
@@ -185,16 +185,16 @@ async function download(url) {
   });
 }
 async function updateRules() { const result = await rules.update(async () => { if (core.running) await core.reload(store.config); }); log('info', '规则更新完成'); notify(); return result; }
-function clipboardLineAvailable() {
-  try { return hasLineShare(clipboard.readText()); } catch { return false; }
+async function clipboardLineAvailable() {
+  try { return hasLineShare(await clipboard.readText()); } catch { return false; }
 }
-function copyLine(raw) {
+async function copyLine(raw) {
   const text = encodeLine(raw);
-  try { clipboard.writeText(text); } catch { throw new Error('无法写入剪贴板，请重试'); }
+  try { await clipboard.writeText(text); } catch { throw new Error('无法写入剪贴板，请重试'); }
 }
-function importClipboardLine() {
+async function importClipboardLine() {
   let text;
-  try { text = clipboard.readText(); } catch { throw new Error('无法读取剪贴板，请重试'); }
+  try { text = await clipboard.readText(); } catch { throw new Error('无法读取剪贴板，请重试'); }
   return decodeLine(text);
 }
 function bindIPC() {

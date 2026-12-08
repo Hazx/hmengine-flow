@@ -164,12 +164,13 @@ function setPasswordVisible(visible) {
 function closeEditor(saved = false) {
   const modal = $('line-modal');
   if (modal.hidden || editorCloseTimer !== null || (busy && !saved)) return;
-  editorEpoch++; editorShareMode = null; $('line-transfer').hidden = true;
+  editorEpoch++; editorShareMode = null;
   setPasswordVisible(false);
   modal.classList.add('leaving');
   const duration = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 180;
   editorCloseTimer = setTimeout(() => {
     editorCloseTimer = null; modal.hidden = true; modal.classList.remove('leaving');
+    $('line-transfer').hidden = true;
     $('line-editor').hidden = true; $('line-editor').reset(); $('line-editor').elements.port.setCustomValidity(''); editing = null; certificate = '';
     $('app-sidebar').inert = false; $('app-main').inert = false;
     document.body.classList.remove('editor-open');

@@ -59,7 +59,7 @@ async function setup() {
   const settings=nodes.get('settings-form').elements;
   nodes.get('upstream-fields').querySelectorAll=()=>['upstreamHost','upstreamPort','upstreamUsername','upstreamPassword'].map(k=>settings[k]);
   const c=defaults();c.lines=[{id:'12345678-1234-1234-1234-123456789012',name:'line',host:'203.0.113.1',port:8443,password:'secret',sni:'server.example',trust:'system'}];c.selected=c.lines[0].id;
-  let state={config:validate(c),running:false,logs:[],rules:{},directory:'/portable',version:'1.2.0'}, saved, onState, onLog, onNotice;
+  let state={config:validate(c),running:false,logs:[],rules:{},directory:'/portable',version:'1.2.1'}, saved, onState, onLog, onNotice;
   const flow={clipboardLineAvailable:async()=>false,copyLine:async()=>{},importClipboardLine:async()=>{throw new Error('没有可导入的线路');},reorderLines:async ids=>{saved=validate({...state.config,lines:ids.map(id=>state.config.lines.find(line=>line.id===id))});state={...state,config:saved};return state;},newID:async()=>'22345678-1234-1234-1234-123456789012',onNotice(fn){onNotice=fn;},onState(fn){onState=fn;},onLog(fn){onLog=fn;},state:async()=>state,save:async raw=>{
     saved=validate(raw);state={...state,config:saved};return state;
   }};
@@ -462,4 +462,25 @@ test('导入证书线路回填证书摘要，复制导入忙状态防止重复�
   const button=h.nodes.get('line-transfer'),pending=button.onclick();await button.onclick();h.nodes.get('cancel-line').onclick();assert.equal(h.nodes.get('line-modal').classList.contains('leaving'),false);assert.equal(calls,1);
   finish({name:'Cert',host:'cert.example',port:8443,password:'secret',sni:'cert.example',trust:'certificate',certificate:'test PEM'});await pending;
   assert.equal(h.nodes.get('cert-summary').textContent,'已导入证书');assert.equal(h.nodes.get('certificate-fields').hidden,false);assert.equal(vm.runInContext('certificate',h.context),'test PEM');assert.equal(button.disabled,false);
+});
+
+
+test('复制按钮在180ms淡出期间保持可见但失效，动画结束后才隐藏',async()=>{
+  const h=await setup();let copies=0;h.flow.copyLine=async()=>{copies++;};await vm.runInContext('editLine(state.config.lines[0])',h.context);
+  const transfer=h.nodes.get('line-transfer');assert.equal(transfer.hidden,false);h.nodes.get('cancel-line').onclick();
+  assert.equal(transfer.hidden,false);assert.equal(h.nodes.get('line-modal').classList.contains('leaving'),true);
+  await transfer.onclick();assert.equal(copies,0);h.advance(179);assert.equal(transfer.hidden,false);assert.equal(h.nodes.get('line-modal').hidden,false);
+  h.advance(1);assert.equal(transfer.hidden,true);assert.equal(h.nodes.get('line-modal').hidden,true);
+});
+
+test('导入按钮随窗格淡出，关闭期间迟到的检测不会重新显示',async()=>{
+  const h=await setup();h.flow.clipboardLineAvailable=async()=>true;await h.nodes.get('add-line').onclick();await new Promise(resolve=>setImmediate(resolve));
+  const transfer=h.nodes.get('line-transfer');assert.equal(transfer.hidden,false);h.nodes.get('cancel-line').onclick();h.advance(90);assert.equal(transfer.hidden,false);h.advance(90);assert.equal(transfer.hidden,true);
+  let complete;h.flow.clipboardLineAvailable=()=>new Promise(resolve=>{complete=resolve;});await h.nodes.get('add-line').onclick();h.nodes.get('cancel-line').onclick();complete(true);await new Promise(resolve=>setImmediate(resolve));assert.equal(transfer.hidden,true);h.advance(180);assert.equal(transfer.hidden,true);
+});
+
+test('关闭中重新打开不被旧计时器隐藏，减少动态效果时按钮与窗格一起关闭',async()=>{
+  const h=await setup();await vm.runInContext('editLine(state.config.lines[0])',h.context);h.nodes.get('cancel-line').onclick();
+  h.advance(90);await vm.runInContext('editLine(state.config.lines[0])',h.context);h.advance(200);assert.equal(h.nodes.get('line-transfer').hidden,false);assert.equal(h.nodes.get('line-modal').hidden,false);
+  h.reduceMotion();h.nodes.get('cancel-line').onclick();h.advance(0);assert.equal(h.nodes.get('line-transfer').hidden,true);assert.equal(h.nodes.get('line-modal').hidden,true);
 });
