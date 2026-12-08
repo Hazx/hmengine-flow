@@ -109,7 +109,7 @@ function closeEditor(saved = false) {
   const duration = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 180;
   editorCloseTimer = setTimeout(() => {
     editorCloseTimer = null; modal.hidden = true; modal.classList.remove('leaving');
-    $('line-editor').hidden = true; $('line-editor').reset(); editing = null; certificate = '';
+    $('line-editor').hidden = true; $('line-editor').reset(); $('line-editor').elements.port.setCustomValidity(''); editing = null; certificate = '';
     $('app-sidebar').inert = false; $('app-main').inert = false;
     document.body.classList.remove('editor-open');
     const replacement = editorReturnLineID ? document.querySelector(`[data-edit-line="${editorReturnLineID}"]`) : null;
@@ -138,12 +138,20 @@ async function editLine(line, trigger = document.activeElement) {
   editorReturnTarget = trigger; editorReturnLineID = line?.id || '';
   const form = $('line-editor'); form.reset(); setPasswordVisible(false);
   for (const k of ['name','host','port','password','sni','trust','pin']) if (line && line[k] !== undefined) form.elements[k].value = line[k];
+  normalizeServerPort();
   $('editor-title').textContent = line ? `编辑线路：${line.name}` : '添加线路'; $('cert-summary').textContent = certificate ? '已导入证书' : '未导入证书';
   form.hidden = false; trustFields(); form.scrollTop = 0;
   $('line-modal').classList.remove('leaving'); $('line-modal').hidden = false;
   document.body.classList.add('editor-open');
   form.elements.name.focus({ preventScroll: true });
   $('app-sidebar').inert = true; $('app-main').inert = true;
+}
+function normalizeServerPort(value = $('line-editor').elements.port.value) {
+  const input = $('line-editor').elements.port;
+  const digits = String(value).replace(/[^0-9]/g, '').replace(/^0+(?=[0-9])/, '');
+  const limited = digits.length > 5 || Number(digits) > 65535 ? '65535' : digits;
+  if (input.value !== limited) input.value = limited;
+  input.setCustomValidity(limited !== '' && Number(limited) < 1 ? '服务端口必须为 1～65535 的整数' : '');
 }
 function trustFields() { const f = $('line-editor'); $('certificate-fields').hidden = f.elements.trust.value !== 'certificate'; $('pin-fields').hidden = f.elements.trust.value !== 'pin'; }
 function upstreamFields() {
@@ -162,6 +170,14 @@ $('cancel-line').onclick = () => closeEditor();
 $('toggle-line-password').onclick = () => {
   if (busy || $('line-modal').hidden || editorCloseTimer !== null) return;
   setPasswordVisible($('line-editor').elements.password.type === 'password');
+};
+$('line-editor').elements.port.oninput = () => normalizeServerPort();
+$('line-editor').elements.port.onpaste = event => {
+  if (!event.clipboardData) return;
+  event.preventDefault();
+  const input = $('line-editor').elements.port;
+  const start = input.selectionStart ?? 0, end = input.selectionEnd ?? input.value.length;
+  normalizeServerPort(input.value.slice(0, start) + event.clipboardData.getData('text') + input.value.slice(end));
 };
 $('line-editor').elements.trust.onchange = trustFields;
 $('settings-form').elements.upstreamEnabled.onchange = upstreamFields;

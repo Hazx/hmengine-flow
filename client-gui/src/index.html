@@ -33,7 +33,7 @@
 <form id="line-editor" class="card" role="dialog" aria-modal="true" aria-labelledby="editor-title" tabindex="-1" hidden><h2 id="editor-title">添加线路</h2><div class="grid">
 <label>线路名称<input name="name" required maxlength="80" placeholder="例如：运维链路A线"></label>
 <label>服务端地址<input name="host" required placeholder="IP 或域名"></label>
-<label>服务端口<input name="port" type="number" min="1" max="65535" value="8443" required></label>
+<label>服务端口<input name="port" type="text" inputmode="numeric" pattern="[0-9]{1,5}" maxlength="5" value="8443" required></label>
 <div class="password-field"><label for="line-password">服务密码</label><div class="password-control"><input id="line-password" name="password" type="password" autocomplete="off" required><button id="toggle-line-password" class="password-toggle" type="button" aria-label="显示密码" title="显示密码" aria-pressed="false" aria-controls="line-password">
 <svg class="password-eye-closed" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 9c2.5 4 5.5 6 9 6s6.5-2 9-6M5 12l-2 3M9 14l-1 4M15 14l1 4M19 12l2 3"/></svg>
 <svg class="password-eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>

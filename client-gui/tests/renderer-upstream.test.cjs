@@ -30,6 +30,7 @@ async function setup() {
   function element() { const node={ value:'',textContent:'',className:'',hidden:false,checked:false,disabled:false,hovered:false,inert:false,isConnected:true,dataset:{},
     children:[],append(...nodes){for(const n of nodes){n.parentNode=this;this.children.push(n);}},replaceChildren(){for(const n of this.children)disconnect(n);this.children=[];},
     setAttribute(name,value){this.attributes??={};this.attributes[name]=String(value);},getAttribute(name){return this.attributes?.[name]??null;},
+    setCustomValidity(value){this.validationMessage=value;},
     reset(){},scrollIntoView(){},matches(selector){return selector===':hover'&&this.hovered;},
     focus(){document.activeElement=this;for(const listener of listeners.get('focusin')||[])listener({target:this});},
     contains(other){for(let n=other;n;n=n.parentNode)if(n===this)return true;return false;},
@@ -58,7 +59,7 @@ async function setup() {
   const settings=nodes.get('settings-form').elements;
   nodes.get('upstream-fields').querySelectorAll=()=>['upstreamHost','upstreamPort','upstreamUsername','upstreamPassword'].map(k=>settings[k]);
   const c=defaults();c.lines=[{id:'12345678-1234-1234-1234-123456789012',name:'line',host:'203.0.113.1',port:8443,password:'secret',sni:'server.example',trust:'system'}];c.selected=c.lines[0].id;
-  let state={config:validate(c),running:false,logs:[],rules:{},directory:'/portable',version:'1.1.4'}, saved, onState, onLog, onNotice;
+  let state={config:validate(c),running:false,logs:[],rules:{},directory:'/portable',version:'1.1.5'}, saved, onState, onLog, onNotice;
   const flow={newID:async()=>'22345678-1234-1234-1234-123456789012',onNotice(fn){onNotice=fn;},onState(fn){onState=fn;},onLog(fn){onLog=fn;},state:async()=>state,save:async raw=>{
     saved=validate(raw);state={...state,config:saved};return state;
   }};
@@ -345,4 +346,33 @@ test('密码切换在保存忙状态和关闭动画中不生效，失败时保�
   const pending=submit(h.nodes.get('line-editor'));toggle.onclick();assert.equal(input.type,'password');
   reject(new Error('save failed'));await pending;assert.equal(input.value,'secret');assert.equal(h.nodes.get('line-modal').hidden,false);
   toggle.onclick();assert.equal(input.type,'text');h.nodes.get('cancel-line').onclick();toggle.onclick();assert.equal(input.type,'password');
+});
+
+
+test('服务端口只保留数字和最多五位，超过65535自动限制，编辑时允许清空',async()=>{
+  const h=await setup();await h.nodes.get('add-line').onclick();const port=h.nodes.get('line-editor').elements.port;
+  for(const [value,want] of [['65535','65535'],['65536','65535'],['100000','65535'],['999999999999999999','65535'],['12abc34','1234'],['',''],['00080','80'],['0','0'],['1','1']]) {
+    port.value=value;port.oninput();assert.equal(port.value,want);
+    assert.equal(Boolean(port.validationMessage),want==='0');
+  }
+  const settings=h.settings.port;settings.value='70000';port.value='8443';port.oninput();assert.equal(settings.value,'70000');
+});
+
+test('服务端口粘贴按完整内容限制，支持替换选区和光标位置插入',async()=>{
+  const h=await setup();await h.nodes.get('add-line').onclick();const port=h.nodes.get('line-editor').elements.port;
+  for(const [value,start,end,pasted,want] of [['8443',0,4,'100000','65535'],['8443',0,4,'65536','65535'],['8443',0,4,'123abc','123'],['1234',1,3,'80','1804'],['80',2,2,'80','8080']]) {
+    port.value=value;port.selectionStart=start;port.selectionEnd=end;let prevented=false;
+    port.onpaste({clipboardData:{getData:()=>pasted},preventDefault(){prevented=true;}});
+    assert.equal(prevented,true);assert.equal(port.value,want);
+  }
+});
+
+test('服务端口零值不能保存，关闭再打开清除错误，65535可保存并回填',async()=>{
+  const h=await setup();await vm.runInContext('editLine(state.config.lines[0])',h.context);
+  const port=h.nodes.get('line-editor').elements.port;port.value='0';port.oninput();await submit(h.nodes.get('line-editor'));
+  assert.equal(h.saved,undefined);assert.match(h.nodes.get('message-text').textContent,/1～65535/);
+  h.nodes.get('cancel-line').onclick();h.advance(180);assert.equal(port.validationMessage,'');
+  await vm.runInContext('editLine(state.config.lines[0])',h.context);assert.equal(port.validationMessage,'');
+  port.value='65535';port.oninput();await submit(h.nodes.get('line-editor'));assert.equal(h.saved.lines[0].port,65535);h.advance(180);
+  await vm.runInContext('editLine(state.config.lines[0])',h.context);assert.equal(Number(port.value),65535);
 });
