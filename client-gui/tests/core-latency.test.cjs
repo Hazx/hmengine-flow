@@ -39,3 +39,21 @@ test('测速拒绝缺失、零或非整数延迟',async t=>{
     responses.body={delay:value};await assert.rejects(core.latency('test-line'),/响应无效/);
   }
 });
+
+
+test('线路心跳使用独立 IPC 接口并保留取消和响应校验',async t=>{
+  const {core,responses,requests}=await fixture(t);responses.body={ok:true};
+  assert.equal(await core.health('line A'),true);assert.equal(requests[0].pathname,'/proxies/line%20A/hmflow-health');
+  responses.body={ok:false};assert.equal(await core.health('line A'),false);
+  responses.body={};await assert.rejects(core.health('line A'),/状态响应无效/);
+  const controller=new AbortController();controller.abort();await assert.rejects(core.health('line A',controller.signal),{name:'AbortError'});
+});
+
+test('仅当前子进程的结构化线路失败事件触发恢复，普通目标日志不触发',()=>{
+  const {EventEmitter}=require('node:events');const core=Object.setPrototypeOf(new EventEmitter(),Core.prototype);
+  const child={};core.child=child;const events=[],logs=[];core.log=(_level,line)=>logs.push(line);core.on('link-failure',id=>events.push(id));
+  core.receiveLine({},'HMFLOW_LINK_FAILURE "old"');core.receiveLine(child,'HMFLOW_LINK_FAILURE "line"');
+  core.receiveLine(child,'HMFLOW_LINK_FAILURE not-json');core.receiveLine(child,'target DNS failed');
+  core.stopping=true;core.receiveLine(child,'HMFLOW_LINK_FAILURE "line"');
+  assert.deepEqual(events,['line']);assert.deepEqual(logs,['target DNS failed']);
+});

@@ -34,6 +34,7 @@ class Notices(unittest.TestCase):
             'SOURCE.txt': b'https://example.org/core/commit\nModified core source follows.\n',
             'modules.txt': b'example.org/alpha|v1.0.0\nexample.org/beta|v2.0.0\n',
             'hmflow_tls.go': '// TLS 修改\npackage vmess\n'.encode('utf-8'),
+            'hmflow_health.go': b'// Native AnyTLS heartbeat\npackage anytls\n',
             'hmflow_dns.go': '// DNS 修改\npackage dns\n'.encode('utf-8'),
             'patch-core.py': b'# Source transformation\nprint("patch")\n',
             'modules/alpha@v1/LICENSE': b'Shared license\nCopyright Alpha\n',

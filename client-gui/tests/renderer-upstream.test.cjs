@@ -57,8 +57,8 @@ async function setup() {
   const settings=nodes.get('settings-form').elements;
   nodes.get('upstream-fields').querySelectorAll=()=>['upstreamHost','upstreamPort','upstreamUsername','upstreamPassword'].map(k=>settings[k]);
   const c=defaults();c.lines=[{id:'12345678-1234-1234-1234-123456789012',name:'line',host:'203.0.113.1',port:8443,password:'secret',sni:'server.example',trust:'system'}];c.selected=c.lines[0].id;
-  let state={config:validate(c),running:false,logs:[],rules:{},directory:'/portable',version:'1.1.0'}, saved, onState, onLog;
-  const flow={newID:async()=>'22345678-1234-1234-1234-123456789012',onState(fn){onState=fn;},onLog(fn){onLog=fn;},state:async()=>state,save:async raw=>{
+  let state={config:validate(c),running:false,logs:[],rules:{},directory:'/portable',version:'1.1.1'}, saved, onState, onLog, onNotice;
+  const flow={newID:async()=>'22345678-1234-1234-1234-123456789012',onNotice(fn){onNotice=fn;},onState(fn){onState=fn;},onLog(fn){onLog=fn;},state:async()=>state,save:async raw=>{
     saved=validate(raw);state={...state,config:saved};return state;
   }};
   const body=element();
@@ -69,7 +69,7 @@ async function setup() {
   const context=vm.createContext({document,window:{flow,matchMedia:()=>({matches:reducedMotion})},confirm:()=>true,setTimeout,clearTimeout,performance:{now:()=>now}});vm.runInContext(source,context);
   await new Promise(resolve=>setImmediate(resolve));
   return {nodes,settings,flow,context,document,navigation,advance,lineSave,reduceMotion(){reducedMotion=true;},key(key,shiftKey=false){const e={key,shiftKey,prevented:false,preventDefault(){this.prevented=true;}};for(const fn of listeners.get('keydown')||[])fn(e);return e;},get timerCount(){return timers.size;},get saved(){return saved;},get config(){return state.config;},
-    get current(){return state;},emit(running){state={...state,running};onState(state);},log(line){onLog(line);}};
+    get current(){return state;},emit(running){state={...state,running};onState(state);},notice(text,success=false){onNotice({text,success});},log(line){onLog(line);}};
 }
 
 test('上游控件仅位于本机设置，开关只改变表单显示，保存时统一生效', async()=>{
@@ -304,4 +304,12 @@ test('关闭动画中重新打开不会被旧回调关闭，减少动态效果�
   h.reduceMotion();h.key('Escape');h.advance(0);
   assert.equal(h.nodes.get('line-modal').hidden,true);assert.equal(h.nodes.get('app-main').inert,false);
   assert.equal(h.nodes.get('app-sidebar').inert,false);assert.equal(h.timerCount,0);
+});
+
+
+test('后台重试通知复用浮动提示和五秒渐退，不插入页面正文',async()=>{
+  const h=await setup();h.notice('线路连接失败，5 秒后进行第 1/3 次重试');
+  assert.equal(h.nodes.get('message-text').textContent,'线路连接失败，5 秒后进行第 1/3 次重试');assert.equal(h.nodes.get('message').hidden,false);
+  h.advance(5000);assert.equal(h.nodes.get('message').classList.contains('leaving'),true);h.advance(250);assert.equal(h.nodes.get('message').hidden,true);
+  h.notice('线路已恢复连接',true);assert.equal(h.nodes.get('message').className,'success');
 });

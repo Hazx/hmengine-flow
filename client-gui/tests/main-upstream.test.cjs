@@ -21,7 +21,7 @@ function setup() {
     rules:{status:()=>({})}, fileLog:{write:async line=>{logs.push(line);}},
     system:{disable:async()=>{},enable:async()=>{}}, startup:{enabled:async()=>false,set:async()=>{}} });
   // 执行实际主进程函数，OS 代理、自启动和核心仅替换为内存适配器。
-  vm.runInContext('let pendingConfig, clearingLogs, win, tray, restarting=false; let queue=Promise.resolve();\n' +
+  vm.runInContext('let pendingConfig, clearingLogs, win, tray, retry, restarting=false; let queue=Promise.resolve();\n' +
     source.slice(source.indexOf('function redact('), source.indexOf('async function download(')), context);
   const next = { ...store.config, upstream:{...store.config.upstream,host:'new.example',password:'new "credential'} };
   context.input = next;
@@ -230,4 +230,30 @@ test('主进程与真实日志队列配合清空时保留同一批新日志',asy
   assert.equal(result.logs.length,2);assert.match(result.logs[0],/new A$/);assert.match(result.logs[1],/new B$/);
   assert.equal(fs.readFileSync(path.join(directory,'client.log'),'utf8'),result.logs.join('\n')+'\n');
   assert.equal(fs.existsSync(path.join(directory,'client.log.1')),false);assert.equal(h.core.running,true);
+});
+
+
+test('自动停核即使系统代理恢复报错也停止核心，旧线路任务不能停新线路', async()=>{
+  const h=restartSetup();let options;
+  h.context.LineRetry=class {constructor(value){options=value;} cancel(){}};
+  h.core.on=()=>{};
+  vm.runInContext(source.slice(source.indexOf('  retry = new LineRetry'),source.indexOf('  system = new SystemProxy')),h.context);
+  await options.exhausted(h.store.config.selected,()=>false);assert.deepEqual(h.events,[]);
+  await options.exhausted('different',()=>true);assert.deepEqual(h.events,[]);
+  h.store.config.systemProxy='rule';
+  h.context.system.disable=async()=>{h.events.push('disable');throw new Error('restore failed');};
+  assert.equal(await options.exhausted(h.store.config.selected,()=>true),true);
+  assert.equal(h.core.running,false);assert.equal(h.store.config.systemProxy,'off');
+  assert.deepEqual(h.events,['disable','stop']);assert.equal(h.states.at(-1),false);
+});
+
+test('线路选择、参数保存、手动重启会取消旧任务并监控新配置',async()=>{
+  for(const op of ['select','saveConfig','restartCore']) {
+    const h=restartSetup(),calls=[];
+    h.context.retryFixture={cancel:()=>calls.push('cancel'),watch:id=>calls.push(id)};
+    vm.runInContext('retry=retryFixture',h.context);
+    if(op==='select') { h.context.selectedID=h.store.config.selected;await vm.runInContext('select(selectedID)',h.context); }
+    else if(op==='saveConfig')await h.save();else await h.restart();
+    assert.equal(calls[0],'cancel');assert.equal(calls.at(-1),h.store.config.selected);
+  }
 });

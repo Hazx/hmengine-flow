@@ -23,10 +23,10 @@ class Core extends EventEmitter {
     this.running = false; this.child = null; this.stderr = '';
     this.outputClosed = Promise.resolve();
   }
-  request(method, route, data, timeout = 12000) {
+  request(method, route, data, timeout = 12000, signal) {
     return new Promise((resolve, reject) => {
       const body = data === undefined ? undefined : JSON.stringify(data);
-      const req = http.request({ socketPath: this.endpoint, path: route, method,
+      const req = http.request({ socketPath: this.endpoint, path: route, method, signal,
         headers: body ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } : {} }, res => {
         let text = ''; res.setEncoding('utf8');
         res.on('data', part => { text += part; if (text.length > 4 * 1024 * 1024) req.destroy(new Error('核心响应过大')); });
@@ -86,8 +86,8 @@ class Core extends EventEmitter {
     this.child = child;
     this.outputClosed = new Promise(resolve => child.once('close', resolve));
     child.on('error', err => this.log('error', `核心进程错误：${err.code || '启动失败'}`));
-    pipeLogs(child.stdout, line => this.log('core', line));
-    pipeLogs(child.stderr, line => this.log('core', line));
+    pipeLogs(child.stdout, line => this.receiveLine(child, line));
+    pipeLogs(child.stderr, line => this.receiveLine(child, line));
     child.once('exit', (code, signal) => {
       if (this.child === child) { this.child = null; this.running = false; this.emit('exit', { code, signal, deliberate: this.stopping }); }
     });
@@ -118,6 +118,19 @@ class Core extends EventEmitter {
     this.currentPort = config.port;
   }
   async select(id) { await this.request('PUT', '/proxies/FLOW', { name: id }); }
+  receiveLine(child, line) {
+    if (line.startsWith('HMFLOW_LINK_FAILURE ')) {
+      if (child !== this.child || this.stopping) return;
+      try { const id = JSON.parse(line.slice(20)); if (typeof id === 'string') this.emit('link-failure', id); } catch {}
+      return;
+    }
+    this.log('core', line);
+  }
+  async health(id, signal) {
+    const result = await this.request('GET', `/proxies/${encodeURIComponent(id)}/hmflow-health`, undefined, 10000, signal);
+    if (typeof result?.ok !== 'boolean') throw new Error('核心线路状态响应无效');
+    return result.ok;
+  }
   async latency(id) {
     try {
       const target = 'http://latency.hmengine-flow.invalid/ping';

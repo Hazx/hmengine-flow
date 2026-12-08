@@ -192,6 +192,7 @@ $('update-rules').onclick = () => task(async () => { await window.flow.updateRul
 $('open-log-directory').onclick = () => task(async () => { await window.flow.openLogDirectory(); });
 $('clear-logs').onclick = () => task(async () => { render(await window.flow.clearLogs()); message('日志已清空', true); });
 window.flow.onState(next => render(next));
+window.flow.onNotice(notice => message(notice.text, notice.success));
 window.flow.onLog(line => {
   const output = $('log-output');
   const list = state ? [...state.logs] : output.textContent.split('\n').filter(Boolean);

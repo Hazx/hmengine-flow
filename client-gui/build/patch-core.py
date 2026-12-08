@@ -101,3 +101,32 @@ replace('dns/client.go', 'func (c *client) ExchangeContext(ctx context.Context, 
     }''')
 with (root / 'dns/hmflow_dns.go').open('w', encoding='utf-8', newline='\n') as output:
     output.write((pathlib.Path(__file__).parent / 'hmflow_dns.go').read_text(encoding='utf-8'))
+
+# 原生认证心跳及固定格式的连接失败事件，与目标网站/测速端点独立。
+replace('transport/anytls/client.go', '\tb := buf.NewPacket()', '\tstop := context.AfterFunc(ctx, func() { _ = conn.Close() })\n\tdefer stop()\n\n\tb := buf.NewPacket()')
+with (root / 'transport/anytls/hmflow_health.go').open('w', encoding='utf-8', newline='\n') as output:
+    output.write((pathlib.Path(__file__).parent / 'hmflow_health.go').read_text(encoding='utf-8'))
+replace('adapter/outbound/anytls.go', '\t"context"', '\t"context"\n\t"encoding/json"\n\t"fmt"')
+for destination in ['M.ParseSocksaddrHostPort(metadata.String(), metadata.DstPort)', 'uot.RequestDestination(2)']:
+    old = 'c, err := t.client.CreateProxy(ctx, ' + destination + ')\n\tif err != nil {\n\t\treturn nil, err'
+    new = old.replace('return nil, err', 't.hmflowFailure(ctx)\n\t\treturn nil, err')
+    replace('adapter/outbound/anytls.go', old, new)
+replace('adapter/outbound/anytls.go', '// SupportUOT implements', '''func (t *AnyTLS) HMFlowHealth(ctx context.Context) error { return t.client.HMFlowHealth(ctx) }
+
+func (t *AnyTLS) hmflowFailure(ctx context.Context) {
+    if errors.Is(ctx.Err(), context.Canceled) { return }
+    name, _ := json.Marshal(t.Name())
+    fmt.Printf("HMFLOW_LINK_FAILURE %s\\n", name)
+}
+
+// SupportUOT implements''')
+replace('hub/route/proxies.go', '\t\tr.Get("/delay", getProxyDelay)', '\t\tr.Get("/delay", getProxyDelay)\n\t\tr.Get("/hmflow-health", getHMFlowHealth)')
+replace('hub/route/proxies.go', 'func getProxyDelay(', '''func getHMFlowHealth(w http.ResponseWriter, r *http.Request) {
+    proxy := r.Context().Value(CtxKeyProxy).(C.Proxy)
+    health, ok := proxy.Adapter().(interface { HMFlowHealth(context.Context) error })
+    if !ok { render.Status(r, http.StatusBadRequest); render.JSON(w,r,ErrBadRequest); return }
+    err := health.HMFlowHealth(r.Context())
+    render.JSON(w, r, render.M{"ok":err == nil})
+}
+
+func getProxyDelay(''')

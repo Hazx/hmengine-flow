@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""在锁定源码副本中应用补丁并运行 TLS、内部测速及 DNS 传输验证。"""
+"""在锁定源码副本中应用补丁并运行 TLS、认证心跳、内部测速及 DNS 传输验证。"""
 import argparse
 import json
 import pathlib
@@ -24,6 +24,8 @@ with tempfile.TemporaryDirectory(prefix='hmflow-core-test-') as temp:
     shutil.copyfile(module/'tests/hmflow_latency_test.go',work/'adapter/hmflow_latency_test.go')
     shutil.copyfile(module/'tests/hmflow_dns_test.go',work/'dns/hmflow_dns_test.go')
     shutil.copyfile(module/'tests/hmflow_dns_client_test.go',work/'dns/hmflow_dns_client_test.go')
+    shutil.copyfile(module/'tests/hmflow_health_test.go',work/'transport/anytls/hmflow_health_test.go')
+    subprocess.run([args.go,'test','-p','2','-count=1','-run','TestHMFlow','./transport/anytls','./adapter/outbound','./hub/route'],cwd=work,check=True)
     subprocess.run([args.go,'test','-p','2','-count=1','-run','TestHMFlow','./transport/vmess'],cwd=work,check=True)
     # 直接测试实际 adapter.go，避免解析器导入与测速无关的全部出站协议。
     subprocess.run([args.go,'test','-p','2','-count=1','-run','TestHMFlow','adapter/adapter.go','adapter/hmflow_latency_test.go'],cwd=work,check=True)

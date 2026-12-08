@@ -6,4 +6,6 @@ for (const name of ['state','save','start','stop','restart','select','mode','lat
 }
 api.onState = callback => ipcRenderer.on('flow:state', (_event, state) => callback(state));
 api.onLog = callback => ipcRenderer.on('flow:log', (_event, line) => callback(line));
+
+api.onNotice = callback => ipcRenderer.on('flow:notice', (_event, notice) => callback(notice));
 contextBridge.exposeInMainWorld('flow', api);

@@ -6,6 +6,7 @@ const { randomUUID, X509Certificate } = require('node:crypto');
 const { Store, portableRoot } = require('./store.cjs');
 const { validate } = require('./model.cjs');
 const { Core } = require('./core.cjs');
+const { LineRetry } = require('./retry.cjs');
 const { Rules } = require('./rules.cjs');
 const { SystemProxy } = require('./system-proxy.cjs');
 const { Autostart } = require('./autostart.cjs');
@@ -23,7 +24,7 @@ try {
   app.setAppLogsPath(path.join(store.directory, 'logs'));
 } catch (err) { dialog.showErrorBox('无法启动 HMengine-Flow', err.message); app.exit(1); }
 if (!app.requestSingleInstanceLock()) app.exit(0);
-let win, tray, core, rules, system, startup, pendingConfig, clearingLogs, quitting = false, restarting = false, queue = Promise.resolve();
+let win, tray, core, rules, system, startup, retry, pendingConfig, clearingLogs, quitting = false, restarting = false, queue = Promise.resolve();
 const logs = [];
 const fileLog = store ? new RotatingLog(path.join(store.directory, 'logs')) : null;
 function redact(text) {
@@ -41,7 +42,7 @@ function log(level, message) {
   if (win && !win.isDestroyed()) win.webContents.send('flow:log', entry);
 }
 function serialize(task) { const pending = queue.then(task); queue = pending.catch(() => {}); return pending; }
-function state() { return { config: store.config, running: core.running, rules: rules.status(), directory: root, logs, version: '1.1.0' }; }
+function state() { return { config: store.config, running: core.running, rules: rules.status(), directory: root, logs, version: '1.1.1' }; }
 function notify() { refreshTray(); if (win && !win.isDestroyed()) win.webContents.send('flow:state', state()); }
 function showWindow() { if (win) { win.show(); if (win.isMinimized()) win.restore(); win.focus(); } }
 async function openLogDirectory() {
@@ -61,9 +62,16 @@ async function clearLogs() {
     return state();
   } finally { clearingLogs = null; }
 }
-async function start() { if (!core.running) { await core.start(store.config); log('info', '线路核心已启动'); } }
-async function stop() { await system.disable(); await core.stop(); store.save({ ...store.config, systemProxy: 'off' }); notify(); }
+function monitorLine() { if (core.running) retry?.watch(store.config.selected); }
+async function start() { if (!core.running) { await core.start(store.config); log('info', '线路核心已启动'); } monitorLine(); }
+async function stop() {
+  retry?.cancel();
+  try { await system.disable(); } finally {
+    await core.stop(); store.save({ ...store.config, systemProxy: 'off' }); notify();
+  }
+}
 async function restartCore() {
+  retry?.cancel();
   const config = store.config;
   const wasRunning = core.running;
   let released = false;
@@ -84,22 +92,26 @@ async function restartCore() {
       catch (restoreError) { throw new Error(`重启核心失败：${err.message}；恢复失败：${restoreError.message}`); }
     }
     throw err;
-  } finally { restarting = false; notify(); }
+  } finally { restarting = false; monitorLine(); notify(); }
 }
 async function setMode(mode) {
-  if (!['off', 'rule', 'global'].includes(mode)) throw new Error('代理模式无效');
-  const old = store.config; const next = validate({ ...old, systemProxy: mode, routingMode: mode === 'off' ? old.routingMode : mode });
-  if (mode === 'off') { await system.disable(); store.save(next); }
-  else {
-    const wasRunning = core.running;
-    if (!wasRunning) await core.start(next); else await core.reload(next);
-    try { await system.enable(next.port, next.rules.bypassLAN); store.save(next); }
-    catch (err) { try { if (wasRunning) await core.reload(old); else await core.stop(); } catch {} throw err; }
-  }
-  notify();
+  retry?.cancel();
+  try {
+    if (!['off', 'rule', 'global'].includes(mode)) throw new Error('代理模式无效');
+    const old = store.config; const next = validate({ ...old, systemProxy: mode, routingMode: mode === 'off' ? old.routingMode : mode });
+    if (mode === 'off') { await system.disable(); store.save(next); }
+    else {
+      const wasRunning = core.running;
+      if (!wasRunning) await core.start(next); else await core.reload(next);
+      try { await system.enable(next.port, next.rules.bypassLAN); store.save(next); }
+      catch (err) { try { if (wasRunning) await core.reload(old); else await core.stop(); } catch {} throw err; }
+    }
+    notify();
+  } finally { monitorLine(); }
 }
 async function saveConfig(raw) {
   const previous = store.config; const next = validate(raw);
+  retry?.cancel();
   const wasRunning = core.running;
   const changedStartup = next.autostart !== await startup.enabled();
   pendingConfig = next;
@@ -118,12 +130,15 @@ async function saveConfig(raw) {
     if (!wasRunning && core.running) try { await core.stop(); } catch {}
     if (changedStartup) try { await startup.set(previous.autostart); } catch {}
     throw new Error(redact(err.message));
-  } finally { pendingConfig = null; }
+  } finally { pendingConfig = null; monitorLine(); }
 }
 async function select(id) {
-  if (!store.config.lines.some(l => l.id === id)) throw new Error('线路不存在');
-  if (core.running) await core.select(id);
-  store.save({ ...store.config, selected: id }); notify(); return state();
+  retry?.cancel();
+  try {
+    if (!store.config.lines.some(l => l.id === id)) throw new Error('线路不存在');
+    if (core.running) await core.select(id);
+    store.save({ ...store.config, selected: id }); notify(); return state();
+  } finally { monitorLine(); }
 }
 function action(task) { serialize(task).catch(err => { log('error', err.message); dialog.showErrorBox('操作失败', redact(err.message)); notify(); }); }
 function refreshTray() {
@@ -178,20 +193,37 @@ function bindIPC() {
   };
   for (const [name, handler] of Object.entries(handlers)) ipcMain.handle(`flow:${name}`, async (event, value) => {
     if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) throw new Error('不允许的调用来源');
-    try { return { ok: true, value: await serialize(() => handler(value)) }; }
-    catch (err) { log('error', err.message); return { ok: false, error: redact(err.message) }; }
+    try {
+      if (['start','stop','restart','select','save','mode'].includes(name)) retry?.cancel();
+      return { ok: true, value: await serialize(() => handler(value)) };
+    }
+    catch (err) {
+      if (['start','stop','restart','select','save','mode'].includes(name)) monitorLine();
+      log('error', err.message); return { ok: false, error: redact(err.message) };
+    }
   });
 }
 app.on('second-instance', showWindow);
 app.on('activate', showWindow);
 app.on('window-all-closed', () => {});
 app.on('before-quit', event => {
-  if (quitting) return; event.preventDefault();
+  if (quitting) return; event.preventDefault(); retry?.cancel();
   action(async () => { await system?.disable(); await core?.stop(); await fileLog?.close(); quitting = true; tray?.destroy(); app.quit(); });
 });
 app.whenReady().then(async () => {
   Menu.setApplicationMenu(null);
   core = new Core({ directory: store.directory, resources, log });
+  retry = new LineRetry({
+    check: (id, signal) => core.health(id, signal),
+    report: (text, success) => { log(success ? 'info' : 'warn', text); if (win && !win.isDestroyed()) win.webContents.send('flow:notice', { text, success: Boolean(success) }); },
+    fault: err => log('error', `线路状态检查失败：${err.message}`),
+    exhausted: (id, current) => serialize(async () => {
+      if (!current() || store.config.selected !== id || !core.running) return;
+      try { await stop(); } catch (err) { log('error', `自动停止核心时清理失败：${err.message}`); if (core.running) throw err; }
+      return true;
+    })
+  });
+  core.on('link-failure', id => { if (!restarting) retry.failure(id); });
   system = new SystemProxy(store.directory, core.key);
   startup = new Autostart(core.key, process.execPath);
   rules = new Rules(path.join(store.directory, 'rules'), path.join(resources, 'rules'), download); rules.init();
@@ -210,6 +242,7 @@ app.whenReady().then(async () => {
   bindIPC(); refreshTray(); await win.loadFile(path.join(__dirname, 'index.html'));
   if (store.migrationNotice) dialog.showMessageBox(win, { type: 'info', title: 'HMengine-Flow', message: '请检查统一的上游 HTTP 代理设置', detail: store.migrationNotice }).catch(() => {});
   core.on('exit', ({ deliberate }) => {
+    retry?.cancel();
     if (deliberate || restarting) return;
     action(async () => { await system.disable(); if (store.config.systemProxy !== 'off') store.save({ ...store.config, systemProxy: 'off' }); notify(); });
   });
