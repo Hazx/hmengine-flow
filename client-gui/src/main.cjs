@@ -1,11 +1,12 @@
 'use strict';
-const { app, BrowserWindow, Tray, Menu, ipcMain, dialog, nativeImage, net, session, shell } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, dialog, nativeImage, net, session, shell, clipboard } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID, X509Certificate } = require('node:crypto');
 const { Store, portableRoot } = require('./store.cjs');
 const { validate } = require('./model.cjs');
 const { Core } = require('./core.cjs');
+const { encodeLine, decodeLine, hasLineShare } = require('./line-share.cjs');
 const { LineRetry } = require('./retry.cjs');
 const { Rules } = require('./rules.cjs');
 const { SystemProxy } = require('./system-proxy.cjs');
@@ -42,7 +43,7 @@ function log(level, message) {
   if (win && !win.isDestroyed()) win.webContents.send('flow:log', entry);
 }
 function serialize(task) { const pending = queue.then(task); queue = pending.catch(() => {}); return pending; }
-function state() { return { config: store.config, running: core.running, rules: rules.status(), directory: root, logs, version: '1.1.6' }; }
+function state() { return { config: store.config, running: core.running, rules: rules.status(), directory: root, logs, version: '1.2.0' }; }
 function notify() { refreshTray(); if (win && !win.isDestroyed()) win.webContents.send('flow:state', state()); }
 function showWindow() { if (win) { win.show(); if (win.isMinimized()) win.restore(); win.focus(); } }
 async function openLogDirectory() {
@@ -184,9 +185,21 @@ async function download(url) {
   });
 }
 async function updateRules() { const result = await rules.update(async () => { if (core.running) await core.reload(store.config); }); log('info', '规则更新完成'); notify(); return result; }
+function clipboardLineAvailable() {
+  try { return hasLineShare(clipboard.readText()); } catch { return false; }
+}
+function copyLine(raw) {
+  const text = encodeLine(raw);
+  try { clipboard.writeText(text); } catch { throw new Error('无法写入剪贴板，请重试'); }
+}
+function importClipboardLine() {
+  let text;
+  try { text = clipboard.readText(); } catch { throw new Error('无法读取剪贴板，请重试'); }
+  return decodeLine(text);
+}
 function bindIPC() {
   const handlers = {
-    state: () => state(), save: value => saveConfig(value), reorderLines, openLogDirectory: () => openLogDirectory(), clearLogs: () => clearLogs(),
+    state: () => state(), save: value => saveConfig(value), reorderLines, clipboardLineAvailable, copyLine, importClipboardLine, openLogDirectory: () => openLogDirectory(), clearLogs: () => clearLogs(),
     start: async () => { await start(); notify(); return state(); },
     stop: async () => { await stop(); return state(); }, restart: async () => { await restartCore(); return state(); }, select,
     mode: async mode => { await setMode(mode); return state(); },

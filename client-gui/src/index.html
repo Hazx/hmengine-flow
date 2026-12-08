@@ -42,6 +42,6 @@
 <label>证书信任方式<select name="trust"><option value="certificate">导入服务器证书</option><option value="system">系统受信任证书</option><option value="pin">固定公钥 SHA-256（SPKI）</option></select></label>
 </div><div id="certificate-fields"><button id="import-cert" type="button">导入 PEM 证书</button><span id="cert-summary" class="muted">未导入证书</span></div>
 <label id="pin-fields" hidden>公钥指纹<input name="pin" placeholder="Base64 编码的 SHA-256 SPKI"><small>此模式只验证公钥，不校验证书链、名称及有效期。</small></label>
-<div class="form-actions"><button type="button" id="cancel-line">取消</button><button type="submit" class="primary">保存线路</button></div></form>
+<div class="form-actions"><button type="button" id="line-transfer" hidden>复制</button><button type="button" id="cancel-line">取消</button><button type="submit" class="primary">保存线路</button></div></form>
 </div>
 <script src="renderer.cjs"></script></body></html>

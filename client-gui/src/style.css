@@ -97,3 +97,5 @@ button:focus-visible{outline:2px solid #79a2ed;outline-offset:2px}
 .line.drop-before::before,.line.drop-after::after{content:"";position:absolute;left:0;right:0;height:3px;border-radius:2px;background:#5288e7;pointer-events:none}
 .line.drop-before::before{top:-8px}
 .line.drop-after::after{bottom:-8px}
+
+#line-transfer{margin-right:auto;flex-shrink:0}

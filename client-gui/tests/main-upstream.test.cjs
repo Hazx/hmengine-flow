@@ -7,6 +7,7 @@ const vm = require('node:vm');
 const os = require('node:os');
 const { RotatingLog } = require('../src/logger.cjs');
 const { defaults, validate } = require('../src/model.cjs');
+const { encodeLine, decodeLine, hasLineShare } = require('../src/line-share.cjs');
 const source = fs.readFileSync(path.join(__dirname, '../src/main.cjs'), 'utf8');
 
 function setup() {
@@ -17,12 +18,13 @@ function setup() {
   const reloads = [], logs = [], selected = [];
   const store = { config:validate(config), save(value) { this.config = validate(value); } };
   const core = { running:true, async reload(c) { reloads.push(c.upstream.host); }, async select(id) { selected.push(id); } };
-  const context = vm.createContext({ store, core, validate, root:'/portable', logs:[],
+  const context = vm.createContext({ store, core, validate, encodeLine, decodeLine, hasLineShare, clipboard:{readText:()=>'',writeText(){}}, root:'/portable', logs:[],
     rules:{status:()=>({})}, fileLog:{write:async line=>{logs.push(line);}},
     system:{disable:async()=>{},enable:async()=>{}}, startup:{enabled:async()=>false,set:async()=>{}} });
   // 执行实际主进程函数，OS 代理、自启动和核心仅替换为内存适配器。
   vm.runInContext('let pendingConfig, clearingLogs, win, tray, retry, restarting=false; let queue=Promise.resolve();\n' +
     source.slice(source.indexOf('function redact('), source.indexOf('async function download(')), context);
+  vm.runInContext(source.slice(source.indexOf('function clipboardLineAvailable()'),source.indexOf('function bindIPC()')),context);
   const next = { ...store.config, upstream:{...store.config.upstream,host:'new.example',password:'new "credential'} };
   context.input = next;
   return {context,store,core,reloads,logs,selected,next,save:()=>vm.runInContext('saveConfig(input)',context)};
@@ -308,4 +310,34 @@ test('排序IPC只接受当前窗口调用且不干扰正在运行的核心和�
   const handler=handlers.get('flow:reorderLines');assert.equal(typeof handler,'function');
   await assert.rejects(handler({sender:{},senderFrame:{}},h.order),/不允许的调用来源/);
   const result=await handler({sender,senderFrame:sender.mainFrame},h.order);assert.equal(result.ok,true);assert.equal(result.value.running,true);assert.deepEqual(h.store.config.lines.map(line=>line.id),h.order);
+});
+
+
+test('剪贴板复制导入使用真实加密，包含草稿，不保存配置或操作核心',async()=>{
+  const h=sortingMainSetup();let text='unchanged',reads=0;const previous=JSON.stringify(h.store.config);
+  h.context.clipboard={readText(){reads++;return text;},writeText(value){text=value;}};
+  h.context.draft={...h.store.config.lines[0],name:'unsaved',password:'draft-password'};
+  assert.equal(vm.runInContext('clipboardLineAvailable()',h.context),false);
+  vm.runInContext('copyLine(draft)',h.context);assert.ok(text.startsWith('##HMFL##'));assert.ok(!text.includes('draft-password'));
+  assert.equal(vm.runInContext('clipboardLineAvailable()',h.context),true);const line=vm.runInContext('importClipboardLine()',h.context);
+  assert.equal(line.name,'unsaved');assert.equal(line.password,'draft-password');assert.equal(line.id,undefined);assert.equal(JSON.stringify(h.store.config),previous);assert.equal(reads,3);
+  text='clipboard changed';assert.throws(()=>vm.runInContext('importClipboardLine()',h.context),/没有可导入/);
+});
+
+test('非法草稿不覆盖剪贴板，系统剪贴板错误只返回固定诊断',()=>{
+  const h=setup();let writes=0;h.context.clipboard={readText(){throw new Error('clipboard secret');},writeText(){writes++;throw new Error('clipboard secret');}};
+  h.context.draft={...h.store.config.lines[0],port:0};assert.throws(()=>vm.runInContext('copyLine(draft)',h.context),/参数无效/);assert.equal(writes,0);
+  assert.equal(vm.runInContext('clipboardLineAvailable()',h.context),false);assert.throws(()=>vm.runInContext('importClipboardLine()',h.context),/无法读取剪贴板/);
+  h.context.draft={...h.store.config.lines[0]};assert.throws(()=>vm.runInContext('copyLine(draft)',h.context),error=>error.message==='无法写入剪贴板，请重试');assert.equal(writes,1);
+});
+
+
+test('剪贴板IPC仅接受本窗口，返回标记检测布尔值并重新读取导入',async()=>{
+  const h=sortingMainSetup(),handlers=new Map(),sender={mainFrame:{},send(){}};let text=encodeLine(h.store.config.lines[0]);
+  h.context.clipboard={readText:()=>text,writeText:value=>{text=value;}};h.context.sender=sender;h.context.ipcMain={handle:(name,handler)=>handlers.set(name,handler)};h.context.updateRules=async()=>{};
+  vm.runInContext('win={webContents:sender,isDestroyed:()=>false}',h.context);vm.runInContext(source.slice(source.indexOf('function bindIPC()'),source.indexOf("app.on('second-instance'")),h.context);vm.runInContext('bindIPC()',h.context);
+  const event={sender,senderFrame:sender.mainFrame};for(const name of ['clipboardLineAvailable','copyLine','importClipboardLine'])await assert.rejects(handlers.get('flow:'+name)({sender:{},senderFrame:{}},{}),/不允许的调用来源/);
+  assert.equal((await handlers.get('flow:clipboardLineAvailable')(event)).value,true);
+  text='changed';const result=await handlers.get('flow:importClipboardLine')(event);assert.equal(result.ok,false);assert.match(result.error,/没有可导入/);
+  const before=JSON.stringify(h.store.config);const copy=await handlers.get('flow:copyLine')(event,h.store.config.lines[0]);assert.equal(copy.ok,true);assert.ok(hasLineShare(text));assert.equal(JSON.stringify(h.store.config),before);
 });

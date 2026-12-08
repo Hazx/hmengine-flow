@@ -51,16 +51,16 @@ async function setup() {
     nodes.get(id).elements=Object.fromEntries([...body.matchAll(/\bname="([^"]+)"/g)].map(match=>[match[1],element()]));
     for(const field of Object.values(nodes.get(id).elements))field.parentNode=nodes.get(id);
   }
-  const editor=nodes.get('line-editor'),lineSave=element();lineSave.parentNode=editor;nodes.get('cancel-line').parentNode=editor;nodes.get('toggle-line-password').parentNode=editor;
+  const editor=nodes.get('line-editor'),lineSave=element();lineSave.parentNode=editor;nodes.get('cancel-line').parentNode=editor;nodes.get('toggle-line-password').parentNode=editor;nodes.get('line-transfer').parentNode=editor;nodes.get('line-transfer').hidden=true;
   nodes.get('import-cert').parentNode=nodes.get('certificate-fields');nodes.get('certificate-fields').parentNode=editor;
   nodes.get('pin-fields').parentNode=editor;editor.elements.pin.parentNode=nodes.get('pin-fields');
   editor.reset=()=>{for(const [name,field] of Object.entries(editor.elements))field.value=name==='port'?'8443':name==='trust'?'certificate':'';};
-  editor.querySelectorAll=()=>[...Object.values(editor.elements),nodes.get('toggle-line-password'),nodes.get('import-cert'),nodes.get('cancel-line'),lineSave];
+  editor.querySelectorAll=()=>[...Object.values(editor.elements),nodes.get('toggle-line-password'),nodes.get('import-cert'),nodes.get('line-transfer'),nodes.get('cancel-line'),lineSave];
   const settings=nodes.get('settings-form').elements;
   nodes.get('upstream-fields').querySelectorAll=()=>['upstreamHost','upstreamPort','upstreamUsername','upstreamPassword'].map(k=>settings[k]);
   const c=defaults();c.lines=[{id:'12345678-1234-1234-1234-123456789012',name:'line',host:'203.0.113.1',port:8443,password:'secret',sni:'server.example',trust:'system'}];c.selected=c.lines[0].id;
-  let state={config:validate(c),running:false,logs:[],rules:{},directory:'/portable',version:'1.1.6'}, saved, onState, onLog, onNotice;
-  const flow={reorderLines:async ids=>{saved=validate({...state.config,lines:ids.map(id=>state.config.lines.find(line=>line.id===id))});state={...state,config:saved};return state;},newID:async()=>'22345678-1234-1234-1234-123456789012',onNotice(fn){onNotice=fn;},onState(fn){onState=fn;},onLog(fn){onLog=fn;},state:async()=>state,save:async raw=>{
+  let state={config:validate(c),running:false,logs:[],rules:{},directory:'/portable',version:'1.2.0'}, saved, onState, onLog, onNotice;
+  const flow={clipboardLineAvailable:async()=>false,copyLine:async()=>{},importClipboardLine:async()=>{throw new Error('没有可导入的线路');},reorderLines:async ids=>{saved=validate({...state.config,lines:ids.map(id=>state.config.lines.find(line=>line.id===id))});state={...state,config:saved};return state;},newID:async()=>'22345678-1234-1234-1234-123456789012',onNotice(fn){onNotice=fn;},onState(fn){onState=fn;},onLog(fn){onLog=fn;},state:async()=>state,save:async raw=>{
     saved=validate(raw);state={...state,config:saved};return state;
   }};
   const body=element();
@@ -423,4 +423,43 @@ test('编辑线路保留排序位置，新增线路追加末尾',async()=>{
   await submit(h.nodes.get('line-editor'));assert.deepEqual(h.config.lines.map(l=>l.id),h.original);assert.equal(h.config.lines[0].name,'updated');
   h.advance(180);h.flow.newID=async()=> '42345678-1234-1234-1234-123456789012';await h.nodes.get('add-line').onclick();h.nodes.get('line-editor').elements.name.value='D';h.nodes.get('line-editor').elements.host.value='server.example';h.nodes.get('line-editor').elements.password.value='pass';h.nodes.get('line-editor').elements.trust.value='system';
   await submit(h.nodes.get('line-editor'));assert.deepEqual(h.config.lines.slice(0,3).map(l=>l.id),h.original);assert.equal(h.config.lines.at(-1).name,'D');
+});
+
+
+test('编辑窗格左侧显示复制，复制包含未保存草稿但不保存线路',async()=>{
+  const h=await setup();let probes=0,copied;h.flow.clipboardLineAvailable=async()=>{probes++;return true;};h.flow.copyLine=async line=>{copied=line;};
+  await vm.runInContext('editLine(state.config.lines[0])',h.context);const transfer=h.nodes.get('line-transfer'),f=h.nodes.get('line-editor').elements;
+  assert.equal(transfer.hidden,false);assert.equal(transfer.textContent,'复制');assert.equal(probes,0);f.name.value='draft';f.password.value='draft-secret';
+  await transfer.onclick();assert.equal(copied.name,'draft');assert.equal(copied.password,'draft-secret');assert.equal(h.saved,undefined);assert.equal(h.config.lines[0].name,'line');assert.equal(h.nodes.get('message-text').textContent,'线路已复制');
+});
+
+test('添加窗格只在剪贴板标记匹配时显示导入，导入仅回填且保存使用新ID',async()=>{
+  const h=await setup();await h.nodes.get('add-line').onclick();await new Promise(resolve=>setImmediate(resolve));assert.equal(h.nodes.get('line-transfer').hidden,true);
+  h.nodes.get('cancel-line').onclick();h.advance(180);h.flow.clipboardLineAvailable=async()=>true;
+  h.flow.importClipboardLine=async()=>({name:'Imported',host:'import.example',port:65535,password:'import-secret',sni:'import.example',trust:'pin',pin:'A'.repeat(43)+'='});
+  await h.nodes.get('add-line').onclick();await new Promise(resolve=>setImmediate(resolve));const button=h.nodes.get('line-transfer'),form=h.nodes.get('line-editor');
+  assert.equal(button.hidden,false);assert.equal(button.textContent,'导入');await button.onclick();assert.equal(h.saved,undefined);assert.equal(form.elements.name.value,'Imported');assert.equal(form.elements.password.type,'password');assert.equal(form.elements.password.value,'import-secret');assert.equal(Number(form.elements.port.value),65535);assert.equal(h.nodes.get('pin-fields').hidden,false);
+  await submit(form);assert.equal(h.config.lines.length,2);assert.equal(h.config.lines.at(-1).name,'Imported');assert.notEqual(h.config.lines.at(-1).id,h.config.lines[0].id);assert.equal(h.config.selected,h.config.lines[0].id);
+});
+
+test('剪贴板检测迟到结果不会影响已关闭或重新编辑的窗格',async()=>{
+  const h=await setup();let complete;h.flow.clipboardLineAvailable=()=>new Promise(resolve=>{complete=resolve;});await h.nodes.get('add-line').onclick();
+  h.nodes.get('cancel-line').onclick();h.advance(180);await vm.runInContext('editLine(state.config.lines[0])',h.context);complete(true);await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(h.nodes.get('line-transfer').textContent,'复制');assert.equal(h.nodes.get('line-transfer').hidden,false);
+  h.nodes.get('cancel-line').onclick();h.advance(180);assert.equal(h.nodes.get('line-transfer').hidden,true);
+});
+
+test('导入时重新读取，失败保留草稿和线路，检测读取错误时保持隐藏',async()=>{
+  const h=await setup();h.flow.clipboardLineAvailable=async()=>true;await h.nodes.get('add-line').onclick();await new Promise(resolve=>setImmediate(resolve));
+  const form=h.nodes.get('line-editor');form.elements.name.value='Keep';form.elements.password.value='keep-password';h.flow.importClipboardLine=async()=>{throw new Error('线路内容已损坏或无法解密');};
+  await h.nodes.get('line-transfer').onclick();assert.equal(form.elements.name.value,'Keep');assert.equal(form.elements.password.value,'keep-password');assert.equal(h.saved,undefined);assert.match(h.nodes.get('message-text').textContent,/无法解密/);
+  h.nodes.get('cancel-line').onclick();h.advance(180);h.flow.clipboardLineAvailable=async()=>{throw new Error('unavailable');};await h.nodes.get('add-line').onclick();await new Promise(resolve=>setImmediate(resolve));assert.equal(h.nodes.get('line-transfer').hidden,true);
+});
+
+test('导入证书线路回填证书摘要，复制导入忙状态防止重复点击',async()=>{
+  const h=await setup();h.flow.clipboardLineAvailable=async()=>true;await h.nodes.get('add-line').onclick();await new Promise(resolve=>setImmediate(resolve));
+  let finish,calls=0;h.flow.importClipboardLine=()=>{calls++;return new Promise(resolve=>{finish=resolve;});};
+  const button=h.nodes.get('line-transfer'),pending=button.onclick();await button.onclick();h.nodes.get('cancel-line').onclick();assert.equal(h.nodes.get('line-modal').classList.contains('leaving'),false);assert.equal(calls,1);
+  finish({name:'Cert',host:'cert.example',port:8443,password:'secret',sni:'cert.example',trust:'certificate',certificate:'test PEM'});await pending;
+  assert.equal(h.nodes.get('cert-summary').textContent,'已导入证书');assert.equal(h.nodes.get('certificate-fields').hidden,false);assert.equal(vm.runInContext('certificate',h.context),'test PEM');assert.equal(button.disabled,false);
 });

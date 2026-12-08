@@ -150,6 +150,7 @@ async function testLine(id) {
   render(await window.flow.state());
 }
 let editorCloseTimer = null, editorReturnTarget = null, editorReturnLineID = '';
+let editorEpoch = 0, editorShareMode = null;
 function editorFocusables() {
   return [...$('line-editor').querySelectorAll('button,input,select,textarea,[tabindex]')].filter(x => !x.disabled && x.getClientRects().length);
 }
@@ -163,6 +164,7 @@ function setPasswordVisible(visible) {
 function closeEditor(saved = false) {
   const modal = $('line-modal');
   if (modal.hidden || editorCloseTimer !== null || (busy && !saved)) return;
+  editorEpoch++; editorShareMode = null; $('line-transfer').hidden = true;
   setPasswordVisible(false);
   modal.classList.add('leaving');
   const duration = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 180;
@@ -193,10 +195,15 @@ document.addEventListener('focusin', () => {
   }
 });
 async function editLine(line, trigger = document.activeElement) {
-  editing = line?.id || await window.flow.newID(); certificate = line?.certificate || '';
+  const epoch = ++editorEpoch;
+  const id = line?.id || await window.flow.newID();
+  if (epoch !== editorEpoch) return;
+  editing = id; certificate = line?.certificate || '';
   clearTimeout(editorCloseTimer); editorCloseTimer = null;
   editorReturnTarget = trigger; editorReturnLineID = line?.id || '';
   const form = $('line-editor'); form.reset(); setPasswordVisible(false);
+  editorShareMode = line ? 'copy' : null;
+  $('line-transfer').textContent = line ? '复制' : '导入'; $('line-transfer').hidden = !line;
   for (const k of ['name','host','port','password','sni','trust','pin']) if (line && line[k] !== undefined) form.elements[k].value = line[k];
   normalizeServerPort();
   $('editor-title').textContent = line ? `编辑线路：${line.name}` : '添加线路'; $('cert-summary').textContent = certificate ? '已导入证书' : '未导入证书';
@@ -205,6 +212,12 @@ async function editLine(line, trigger = document.activeElement) {
   document.body.classList.add('editor-open');
   form.elements.name.focus({ preventScroll: true });
   $('app-sidebar').inert = true; $('app-main').inert = true;
+  if (!line) {
+    Promise.resolve().then(() => window.flow.clipboardLineAvailable()).then(available => {
+      if (epoch !== editorEpoch || $('line-modal').hidden || editorCloseTimer !== null) return;
+      editorShareMode = available ? 'import' : null; $('line-transfer').hidden = !available;
+    }).catch(() => {});
+  }
 }
 function normalizeServerPort(value = $('line-editor').elements.port.value) {
   const input = $('line-editor').elements.port;
@@ -242,11 +255,30 @@ $('line-editor').elements.port.onpaste = event => {
 $('line-editor').elements.trust.onchange = trustFields;
 $('settings-form').elements.upstreamEnabled.onchange = upstreamFields;
 $('import-cert').onclick = () => task(async () => { const result = await window.flow.importCertificate(); if (result) { certificate = result.pem; $('line-editor').elements.pin.value = result.pin; if (!$('line-editor').elements.sni.value && result.serverName) $('line-editor').elements.sni.value = result.serverName; $('cert-summary').textContent = result.subject; } });
+function editorLine() {
+  const f = $('line-editor').elements;
+  return { id: editing, name:f.name.value.trim(), host:f.host.value.trim(), port:+f.port.value, password:f.password.value,
+    sni:f.sni.value.trim(), trust:f.trust.value, certificate, pin:f.pin.value.trim() };
+}
+$('line-transfer').onclick = () => task(async () => {
+  if ($('line-modal').hidden || editorCloseTimer !== null || !editorShareMode) return;
+  const epoch = editorEpoch;
+  if (editorShareMode === 'copy') {
+    await window.flow.copyLine(editorLine());
+    if (epoch === editorEpoch) message('线路已复制', true);
+  } else {
+    const line = await window.flow.importClipboardLine();
+    if (epoch !== editorEpoch || $('line-modal').hidden) return;
+    const f = $('line-editor').elements;
+    for (const key of ['name','host','port','password','sni','trust','pin']) f[key].value = line[key] ?? '';
+    certificate = line.certificate || ''; $('cert-summary').textContent = certificate ? '已导入证书' : '未导入证书';
+    setPasswordVisible(false); normalizeServerPort(); trustFields();
+    message('线路已导入，请保存线路', true);
+  }
+});
 $('line-editor').onsubmit = event => { event.preventDefault(); task(async () => {
   if ($('line-modal').hidden || editorCloseTimer !== null) return;
-  const f = $('line-editor').elements;
-  const line = { id: editing, name:f.name.value.trim(), host:f.host.value.trim(), port:+f.port.value, password:f.password.value,
-    sni:f.sni.value.trim(), trust:f.trust.value, certificate, pin:f.pin.value.trim() };
+  const line = editorLine();
   const lines = state.config.lines.slice(), index = lines.findIndex(item => item.id === editing);
   if (index < 0) lines.push(line); else lines[index] = line;
   render(await window.flow.save({ ...state.config, lines, selected:state.config.selected || editing }));

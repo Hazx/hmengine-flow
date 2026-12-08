@@ -29,3 +29,10 @@ test('线路排序桥接只传递ID顺序并传播保存错误',async()=>{
   const ids=['B','A'];assert.equal((await api.reorderLines(ids)).running,true);assert.deepEqual(calls,[['flow:reorderLines',ids]]);
   fail=true;await assert.rejects(api.reorderLines(ids),/write failed/);
 });
+
+
+test('分享桥接仅开放线路复制、检测和导入，不暴露通用剪贴板读写',async()=>{
+  let api;const calls=[];const electron={contextBridge:{exposeInMainWorld(_name,value){api=value;}},ipcRenderer:{on(){},async invoke(name,value){calls.push([name,value]);return {ok:true,value:name==='flow:clipboardLineAvailable'};}}};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../src/preload.cjs'),'utf8'),{require:()=>electron});
+  assert.equal(await api.clipboardLineAvailable(),true);await api.copyLine({name:'draft'});await api.importClipboardLine();assert.deepEqual(calls.map(item=>item[0]),['flow:clipboardLineAvailable','flow:copyLine','flow:importClipboardLine']);assert.equal(api.readText,undefined);assert.equal(api.writeText,undefined);
+});
