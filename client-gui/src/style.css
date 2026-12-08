@@ -86,3 +86,14 @@ button:focus-visible{outline:2px solid #79a2ed;outline-offset:2px}
 .password-toggle svg{width:20px;height:20px;grid-area:1/1}
 .password-toggle .password-eye-open,.password-toggle[aria-pressed="true"] .password-eye-closed{display:none}
 .password-toggle[aria-pressed="true"] .password-eye-open{display:block}
+
+.line{position:relative}
+.line-drag-handle{display:grid;grid-template-columns:repeat(2,3px);grid-template-rows:repeat(3,3px);gap:3px;align-content:center;justify-content:center;width:28px;height:34px;margin-left:4px;border-color:transparent;background:transparent;color:#95a1b4;cursor:grab;flex-shrink:0}
+.line-actions .line-drag-handle{padding:4px}
+.line-drag-handle span{width:3px;height:3px;background:currentColor;border-radius:50%;pointer-events:none}
+.line-drag-handle:hover{color:#2868dd;background:#edf3fc;border-color:transparent}
+.line-drag-handle:active{cursor:grabbing}
+.line.dragging{opacity:.5}
+.line.drop-before::before,.line.drop-after::after{content:"";position:absolute;left:0;right:0;height:3px;border-radius:2px;background:#5288e7;pointer-events:none}
+.line.drop-before::before{top:-8px}
+.line.drop-after::after{bottom:-8px}

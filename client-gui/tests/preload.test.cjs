@@ -20,3 +20,12 @@ test('日志目录和清空日志使用独立 IPC 入口并传播错误',async()
   assert.deepEqual(calls,[['flow:openLogDirectory',undefined],['flow:clearLogs',undefined]]);
   fail=true;await assert.rejects(api.openLogDirectory(),/log action failed/);await assert.rejects(api.clearLogs(),/log action failed/);
 });
+
+
+test('线路排序桥接只传递ID顺序并传播保存错误',async()=>{
+  let api,fail=false;const calls=[];
+  const electron={contextBridge:{exposeInMainWorld(_name,value){api=value;}},ipcRenderer:{on(){},async invoke(name,value){calls.push([name,value]);return fail?{ok:false,error:'write failed'}:{ok:true,value:{running:true}};}}};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../src/preload.cjs'),'utf8'),{require:()=>electron});
+  const ids=['B','A'];assert.equal((await api.reorderLines(ids)).running,true);assert.deepEqual(calls,[['flow:reorderLines',ids]]);
+  fail=true;await assert.rejects(api.reorderLines(ids),/write failed/);
+});

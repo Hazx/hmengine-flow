@@ -37,7 +37,7 @@ async function setup() {
     getClientRects(){for(let n=this;n;n=n.parentNode)if(n.hidden)return [];return [{}];} };
     node.classList={contains(name){return node.className.split(/\s+/).includes(name);},
       add(name){if(!this.contains(name))node.className=(node.className+' '+name).trim();},
-      remove(name){node.className=node.className.split(/\s+/).filter(x=>x!==name).join(' ');},
+      remove(...names){node.className=node.className.split(/\s+/).filter(x=>!names.includes(x)).join(' ');},
       toggle(name,on){if(on??!this.contains(name))this.add(name);else this.remove(name);} };
     return node;
   }
@@ -59,8 +59,8 @@ async function setup() {
   const settings=nodes.get('settings-form').elements;
   nodes.get('upstream-fields').querySelectorAll=()=>['upstreamHost','upstreamPort','upstreamUsername','upstreamPassword'].map(k=>settings[k]);
   const c=defaults();c.lines=[{id:'12345678-1234-1234-1234-123456789012',name:'line',host:'203.0.113.1',port:8443,password:'secret',sni:'server.example',trust:'system'}];c.selected=c.lines[0].id;
-  let state={config:validate(c),running:false,logs:[],rules:{},directory:'/portable',version:'1.1.5'}, saved, onState, onLog, onNotice;
-  const flow={newID:async()=>'22345678-1234-1234-1234-123456789012',onNotice(fn){onNotice=fn;},onState(fn){onState=fn;},onLog(fn){onLog=fn;},state:async()=>state,save:async raw=>{
+  let state={config:validate(c),running:false,logs:[],rules:{},directory:'/portable',version:'1.1.6'}, saved, onState, onLog, onNotice;
+  const flow={reorderLines:async ids=>{saved=validate({...state.config,lines:ids.map(id=>state.config.lines.find(line=>line.id===id))});state={...state,config:saved};return state;},newID:async()=>'22345678-1234-1234-1234-123456789012',onNotice(fn){onNotice=fn;},onState(fn){onState=fn;},onLog(fn){onLog=fn;},state:async()=>state,save:async raw=>{
     saved=validate(raw);state={...state,config:saved};return state;
   }};
   const body=element();
@@ -375,4 +375,52 @@ test('服务端口零值不能保存，关闭再打开清除错误，65535可保
   await vm.runInContext('editLine(state.config.lines[0])',h.context);assert.equal(port.validationMessage,'');
   port.value='65535';port.oninput();await submit(h.nodes.get('line-editor'));assert.equal(h.saved.lines[0].port,65535);h.advance(180);
   await vm.runInContext('editLine(state.config.lines[0])',h.context);assert.equal(Number(port.value),65535);
+});
+
+
+async function sortingSetup() {
+  const h=await setup(),base=h.config.lines[0];
+  h.config.lines.push({...base,id:'22345678-1234-1234-1234-123456789012',name:'B'},{...base,id:'32345678-1234-1234-1234-123456789012',name:'C'});h.emit(true);
+  const original=h.config.lines.map(line=>line.id);
+  const list=h.nodes.get('line-list');
+  function transfer(){return {setData(){},effectAllowed:'',dropEffect:''};}
+  function start(index){const row=list.children[index],handle=row.children.at(-1).children.at(-1);handle.ondragstart({dataTransfer:transfer(),preventDefault(){}});return handle;}
+  function over(index,after=false){const row=list.children[index];row.getBoundingClientRect=()=>({top:index*100,height:90,bottom:index*100+90});row.ondragover({clientY:index*100+(after?80:10),dataTransfer:transfer(),preventDefault(){}});}
+  return Object.assign(h,{original,list,start,over,drop:()=>list.ondrop({preventDefault(){}})});
+}
+
+test('右侧手柄拖动可向下或向上排序，只提交完整ID顺序并保持当前线路',async()=>{
+  const h=await sortingSetup(),selected=h.config.selected;
+  const handle=h.start(0);assert.equal(handle.className,'line-drag-handle');assert.equal(handle.draggable,true);assert.equal(handle.type,'button');assert.equal(handle.children.length,6);
+  h.over(2,true);assert.equal(h.list.children[2].classList.contains('drop-after'),true);await h.drop();
+  assert.deepEqual(h.config.lines.map(l=>l.id),[h.original[1],h.original[2],h.original[0]]);assert.equal(h.config.selected,selected);
+  h.start(2);h.over(0);await h.drop();assert.deepEqual(h.config.lines.map(l=>l.id),h.original);
+});
+
+test('取消拖拽、原地放下或外部拖入不保存，保存失败保持原顺序',async()=>{
+  const h=await sortingSetup();let calls=0;h.flow.reorderLines=async()=>{calls++;throw new Error('write failed');};
+  await h.drop();assert.equal(calls,0);
+  const handle=h.start(0);h.over(2);handle.ondragend();await h.drop();assert.equal(calls,0);
+  h.start(0);h.over(0);await h.drop();assert.equal(calls,0);
+  h.start(0);h.over(2,true);await h.drop();assert.equal(calls,1);assert.deepEqual(h.config.lines.map(l=>l.id),h.original);assert.equal(h.nodes.get('message-text').textContent,'write failed');
+});
+
+test('拖拽期间同列表状态刷新保留DOM，线路集合变化取消旧拖拽',async()=>{
+  const h=await sortingSetup();const handle=h.start(0),first=h.list.children[0];
+  h.emit(false);assert.equal(h.list.children[0],first);h.over(2);handle.ondragend();assert.equal(h.current.running,false);assert.notEqual(h.list.children[0],first);
+  h.start(0);h.config.lines.pop();h.emit(false);await h.drop();assert.equal(h.config.lines.length,2);assert.equal(h.saved,undefined);
+});
+
+test('排序保存期间不开始第二次拖拽，Escape取消不写入',async()=>{
+  const h=await sortingSetup();h.start(0);h.over(2);h.key('Escape');await h.drop();assert.equal(h.saved,undefined);
+  let finish;const original=h.flow.reorderLines;h.flow.reorderLines=ids=>new Promise(resolve=>{finish=async()=>resolve(await original(ids));});
+  h.start(0);h.over(2,true);const saving=h.drop();let prevented=false;
+  h.list.children[1].children.at(-1).children.at(-1).ondragstart({preventDefault(){prevented=true;}});assert.equal(prevented,true);await finish();await saving;
+});
+
+test('编辑线路保留排序位置，新增线路追加末尾',async()=>{
+  const h=await sortingSetup();await vm.runInContext('editLine(state.config.lines[0])',h.context);h.nodes.get('line-editor').elements.name.value='updated';
+  await submit(h.nodes.get('line-editor'));assert.deepEqual(h.config.lines.map(l=>l.id),h.original);assert.equal(h.config.lines[0].name,'updated');
+  h.advance(180);h.flow.newID=async()=> '42345678-1234-1234-1234-123456789012';await h.nodes.get('add-line').onclick();h.nodes.get('line-editor').elements.name.value='D';h.nodes.get('line-editor').elements.host.value='server.example';h.nodes.get('line-editor').elements.password.value='pass';h.nodes.get('line-editor').elements.trust.value='system';
+  await submit(h.nodes.get('line-editor'));assert.deepEqual(h.config.lines.slice(0,3).map(l=>l.id),h.original);assert.equal(h.config.lines.at(-1).name,'D');
 });

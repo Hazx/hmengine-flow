@@ -42,7 +42,7 @@ function log(level, message) {
   if (win && !win.isDestroyed()) win.webContents.send('flow:log', entry);
 }
 function serialize(task) { const pending = queue.then(task); queue = pending.catch(() => {}); return pending; }
-function state() { return { config: store.config, running: core.running, rules: rules.status(), directory: root, logs, version: '1.1.5' }; }
+function state() { return { config: store.config, running: core.running, rules: rules.status(), directory: root, logs, version: '1.1.6' }; }
 function notify() { refreshTray(); if (win && !win.isDestroyed()) win.webContents.send('flow:state', state()); }
 function showWindow() { if (win) { win.show(); if (win.isMinimized()) win.restore(); win.focus(); } }
 async function openLogDirectory() {
@@ -132,6 +132,15 @@ async function saveConfig(raw) {
     throw new Error(redact(err.message));
   } finally { pendingConfig = null; monitorLine(); }
 }
+function reorderLines(ids) {
+  const lines = store.config.lines, byID = new Map(lines.map(line => [line.id, line]));
+  if (!Array.isArray(ids) || ids.length !== lines.length || new Set(ids).size !== ids.length || ids.some(id => typeof id !== 'string' || !byID.has(id))) {
+    throw new Error('线路列表已变化或顺序无效，请重新排序');
+  }
+  if (ids.every((id, index) => id === lines[index].id)) return state();
+  store.save({ ...store.config, lines: ids.map(id => byID.get(id)) });
+  notify(); return state();
+}
 async function select(id) {
   retry?.cancel();
   try {
@@ -177,7 +186,7 @@ async function download(url) {
 async function updateRules() { const result = await rules.update(async () => { if (core.running) await core.reload(store.config); }); log('info', '规则更新完成'); notify(); return result; }
 function bindIPC() {
   const handlers = {
-    state: () => state(), save: value => saveConfig(value), openLogDirectory: () => openLogDirectory(), clearLogs: () => clearLogs(),
+    state: () => state(), save: value => saveConfig(value), reorderLines, openLogDirectory: () => openLogDirectory(), clearLogs: () => clearLogs(),
     start: async () => { await start(); notify(); return state(); },
     stop: async () => { await stop(); return state(); }, restart: async () => { await restartCore(); return state(); }, select,
     mode: async mode => { await setMode(mode); return state(); },

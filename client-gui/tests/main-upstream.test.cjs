@@ -265,3 +265,47 @@ test('系统代理已开启时保存监听端口，核心和系统代理同步�
   h.context.system.enable=async(port,bypassLAN)=>ports.push(['system',port,bypassLAN]);
   await h.save();assert.deepEqual(ports,[['core',2082],['system',2082,true]]);assert.equal(h.store.config.port,2082);
 });
+
+
+function sortingMainSetup() {
+  const h=setup(),base=h.store.config.lines[0];
+  h.store.config.lines.push({...base,id:'22345678-1234-1234-1234-123456789012',name:'B'},{...base,id:'32345678-1234-1234-1234-123456789012',name:'C'});
+  const original=structuredClone(h.store.config),order=original.lines.map(line=>line.id).reverse();h.context.order=order;
+  h.core.reload=h.core.start=h.core.stop=h.core.select=async()=>assert.fail('排序改变了核心');
+  h.context.system.enable=h.context.system.disable=async()=>assert.fail('排序改变了系统代理');
+  h.context.retrySpy={cancel:()=>assert.fail('排序取消了线路重试'),watch:()=>assert.fail('排序重置了线路重试')};vm.runInContext('retry=retrySpy',h.context);
+  return {...h,original,order,sort:()=>vm.runInContext('reorderLines(order)',h.context)};
+}
+
+test('仅重排线路顺序并刷新托盘，保持选中线路及全部参数，不重载核心',async()=>{
+  const h=sortingMainSetup();let menu;
+  h.context.Menu={buildFromTemplate:items=>items};h.context.trayFixture={setToolTip(){},setContextMenu(value){menu=value;}};vm.runInContext('tray=trayFixture',h.context);
+  await h.sort();assert.deepEqual(h.store.config.lines.map(line=>line.id),h.order);assert.equal(h.store.config.selected,h.original.selected);
+  assert.deepEqual({...h.store.config,lines:h.original.lines},h.original);
+  assert.deepEqual(Array.from(menu.find(item=>item.label==='切换线路').submenu,item=>item.label),['C','B','line']);
+});
+
+test('排序拒绝重复、缺失、未知和非字符串ID，不修改配置',async()=>{
+  const h=sortingMainSetup();
+  for(const order of [null,'bad',[],h.order.slice(1),[h.order[0],h.order[0],h.order[2]],[...h.order.slice(0,2),'unknown'],[...h.order.slice(0,2),{}]]) {
+    h.context.order=order;assert.throws(()=>vm.runInContext('reorderLines(order)',h.context),/顺序无效/);assert.deepEqual(h.store.config,h.original);
+  }
+});
+
+test('排序持久化后重启Store仍保持顺序，写入失败保留旧配置',async t=>{
+  const {Store}=require('../src/store.cjs');const dir=fs.mkdtempSync(path.join(os.tmpdir(),'hmflow-order-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const h=sortingMainSetup(),store=new Store(dir);store.save(h.original);h.context.store=store;
+  await h.sort();assert.deepEqual(new Store(dir).config.lines.map(line=>line.id),h.order);assert.equal(new Store(dir).config.selected,h.original.selected);
+  store.save(h.original);store.file=dir;assert.throws(()=>vm.runInContext('reorderLines(order)',h.context));assert.deepEqual(store.config,h.original);
+});
+
+
+test('排序IPC只接受当前窗口调用且不干扰正在运行的核心和重试',async()=>{
+  const h=sortingMainSetup(),handlers=new Map(),sender={mainFrame:{},send(){}};
+  h.context.sender=sender;h.context.ipcMain={handle:(name,handler)=>handlers.set(name,handler)};h.context.updateRules=async()=>{};
+  vm.runInContext('win={webContents:sender,isDestroyed:()=>false}',h.context);
+  vm.runInContext(source.slice(source.indexOf('function bindIPC()'),source.indexOf("app.on('second-instance'")),h.context);vm.runInContext('bindIPC()',h.context);
+  const handler=handlers.get('flow:reorderLines');assert.equal(typeof handler,'function');
+  await assert.rejects(handler({sender:{},senderFrame:{}},h.order),/不允许的调用来源/);
+  const result=await handler({sender,senderFrame:sender.mainFrame},h.order);assert.equal(result.ok,true);assert.equal(result.value.running,true);assert.deepEqual(h.store.config.lines.map(line=>line.id),h.order);
+});

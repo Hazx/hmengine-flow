@@ -1,6 +1,7 @@
 'use strict';
 const $ = id => document.getElementById(id);
 let state, editing = null, certificate = '', busy = false;
+let lineDrag = null, deferredRender = null;
 const latencies = new Map();
 let messageTimer = null, messageFadeTimer = null, messageRemaining = 0, messageStarted = 0;
 function clearMessageTimers() {
@@ -47,6 +48,12 @@ async function task(fn) {
 }
 function button(label, action, className = '') { const b = document.createElement('button'); b.textContent = label; b.className = className; b.onclick = () => task(() => action(b)); return b; }
 function render(next, fillForms = false) {
+  if (lineDrag) {
+    if (next.config.lines.length === lineDrag.ids.length && next.config.lines.every((line, index) => line.id === lineDrag.ids[index])) {
+      deferredRender = { next, fillForms: fillForms || deferredRender?.fillForms }; return;
+    }
+    finishLineDrag(false);
+  }
   state = next; const c = state.config;
   document.title = state.running ? 'HMengine-Flow' : 'HMengine-Flow （核心已停止）';
   $('version').textContent = state.version; $('mode').value = c.systemProxy;
@@ -54,7 +61,7 @@ function render(next, fillForms = false) {
   $('log-output').textContent = state.logs.join('\n');
   $('empty').hidden = Boolean(c.lines.length); $('line-list').replaceChildren();
   for (const line of c.lines) {
-    const row = document.createElement('div'); row.className = 'line' + (c.selected === line.id ? ' selected' : '');
+    const row = document.createElement('div'); row.className = 'line' + (c.selected === line.id ? ' selected' : ''); row.dataset.lineId = line.id;
     const description = document.createElement('div'); const title = document.createElement('h3'); title.textContent = line.name;
     const host = document.createElement('p'); host.textContent = `${line.host}:${line.port}${c.upstream.enabled ? ' · HTTP 代理接入' : ''}`;
     description.append(title, host);
@@ -67,6 +74,8 @@ function render(next, fillForms = false) {
       if (!lines.length && state.running) render(await window.flow.stop());
       render(await window.flow.save({ ...state.config, lines, selected }));
     }, 'danger'));
+    actions.append(makeLineHandle(line, row));
+    row.ondragover = event => markLineDrop(event, row);
     row.append(description, actions); $('line-list').append(row);
   }
   const status = state.rules;
@@ -84,6 +93,56 @@ function render(next, fillForms = false) {
     for (const k of ['domains','ips']) rules.elements[k].value = c.rules[k].join('\n');
   }
 }
+function clearLineDropMarks() {
+  for (const row of $('line-list').children) row.classList.remove('drop-before', 'drop-after');
+}
+function finishLineDrag(flush = true) {
+  if (lineDrag) lineDrag.row.classList.remove('dragging');
+  lineDrag = null; clearLineDropMarks();
+  const deferred = deferredRender; deferredRender = null;
+  if (flush && deferred) render(deferred.next, deferred.fillForms);
+}
+function makeLineHandle(line, row) {
+  const handle = document.createElement('button');
+  handle.type = 'button'; handle.className = 'line-drag-handle'; handle.draggable = true;
+  handle.title = '拖动排序'; handle.setAttribute('aria-label', `拖动排序：${line.name}`);
+  handle.dataset.dragLine = line.id;
+  for (let i = 0; i < 6; i++) { const dot = document.createElement('span'); dot.setAttribute('aria-hidden', 'true'); handle.append(dot); }
+  handle.ondragstart = event => {
+    if (busy || !$('line-modal').hidden || state.config.lines.length < 2) { event.preventDefault(); return; }
+    lineDrag = { id: line.id, ids: state.config.lines.map(item => item.id), row, target: null, after: false };
+    event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', line.id);
+    row.classList.add('dragging');
+  };
+  handle.ondragend = () => finishLineDrag();
+  return handle;
+}
+function markLineDrop(event, row) {
+  if (!lineDrag || busy) return;
+  event.preventDefault(); event.dataTransfer.dropEffect = 'move';
+  const rect = row.getBoundingClientRect();
+  lineDrag.target = row.dataset.lineId; lineDrag.after = event.clientY >= rect.top + rect.height / 2;
+  clearLineDropMarks(); row.classList.add(lineDrag.after ? 'drop-after' : 'drop-before');
+}
+$('line-list').ondragover = event => {
+  if (event.target === $('line-list') && lineDrag) {
+    const rows = [...$('line-list').children];
+    const row = rows.find(item => event.clientY < item.getBoundingClientRect().bottom) || rows.at(-1);
+    if (row) markLineDrop(event, row);
+  }
+};
+$('line-list').ondrop = event => {
+  if (!lineDrag) return;
+  event.preventDefault();
+  const { id, ids, target, after } = lineDrag;
+  finishLineDrag();
+  if (!target || id === target) return;
+  const order = ids.filter(item => item !== id), index = order.indexOf(target);
+  if (index < 0) return;
+  order.splice(index + (after ? 1 : 0), 0, id);
+  if (order.every((item, position) => item === ids[position])) return;
+  return task(async () => { render(await window.flow.reorderLines(order)); message('线路顺序已保存', true); });
+};
 async function testLine(id) {
   latencies.set(id, '测试中'); render(state);
   try { const ms = await window.flow.latency(id); latencies.set(id, `${ms} ms`); }
@@ -119,6 +178,7 @@ function closeEditor(saved = false) {
   }, duration);
 }
 document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && lineDrag) { finishLineDrag(); return; }
   if ($('line-modal').hidden) return;
   if (event.key === 'Escape') { event.preventDefault(); closeEditor(); return; }
   if (event.key !== 'Tab') return;
@@ -187,7 +247,8 @@ $('line-editor').onsubmit = event => { event.preventDefault(); task(async () => 
   const f = $('line-editor').elements;
   const line = { id: editing, name:f.name.value.trim(), host:f.host.value.trim(), port:+f.port.value, password:f.password.value,
     sni:f.sni.value.trim(), trust:f.trust.value, certificate, pin:f.pin.value.trim() };
-  const lines = state.config.lines.filter(l => l.id !== editing); lines.push(line);
+  const lines = state.config.lines.slice(), index = lines.findIndex(item => item.id === editing);
+  if (index < 0) lines.push(line); else lines[index] = line;
   render(await window.flow.save({ ...state.config, lines, selected:state.config.selected || editing }));
   closeEditor(true); message('线路已保存', true);
 }); };
