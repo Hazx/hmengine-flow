@@ -4,7 +4,7 @@ USER root
 ARG TARGET_OS
 ARG TARGET_ARCH
 ARG BUILD_JOBS=2
-COPY build/versions.json build/IDR-build-client-sh build/patch-core.py build/hmflow_tls.go build/hmflow_dns.go /workspace/build/
+COPY build/versions.json build/IDR-build-client-sh build/patch-core.py build/hmflow_tls.go build/hmflow_dns.go build/hmflow_health.go /workspace/build/
 RUN --mount=type=cache,id=hmflow-gui-modules,target=/root/go/pkg/mod,sharing=locked \
     --mount=type=cache,id=hmflow-gui-go-cache,target=/root/.cache/go-build,sharing=locked \
     CORE_ONLY=true bash build/IDR-build-client-sh

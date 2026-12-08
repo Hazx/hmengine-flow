@@ -42,7 +42,7 @@ function log(level, message) {
   if (win && !win.isDestroyed()) win.webContents.send('flow:log', entry);
 }
 function serialize(task) { const pending = queue.then(task); queue = pending.catch(() => {}); return pending; }
-function state() { return { config: store.config, running: core.running, rules: rules.status(), directory: root, logs, version: '1.1.1' }; }
+function state() { return { config: store.config, running: core.running, rules: rules.status(), directory: root, logs, version: '1.1.2' }; }
 function notify() { refreshTray(); if (win && !win.isDestroyed()) win.webContents.send('flow:state', state()); }
 function showWindow() { if (win) { win.show(); if (win.isMinimized()) win.restore(); win.focus(); } }
 async function openLogDirectory() {

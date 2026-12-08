@@ -57,7 +57,7 @@ async function setup() {
   const settings=nodes.get('settings-form').elements;
   nodes.get('upstream-fields').querySelectorAll=()=>['upstreamHost','upstreamPort','upstreamUsername','upstreamPassword'].map(k=>settings[k]);
   const c=defaults();c.lines=[{id:'12345678-1234-1234-1234-123456789012',name:'line',host:'203.0.113.1',port:8443,password:'secret',sni:'server.example',trust:'system'}];c.selected=c.lines[0].id;
-  let state={config:validate(c),running:false,logs:[],rules:{},directory:'/portable',version:'1.1.1'}, saved, onState, onLog, onNotice;
+  let state={config:validate(c),running:false,logs:[],rules:{},directory:'/portable',version:'1.1.2'}, saved, onState, onLog, onNotice;
   const flow={newID:async()=>'22345678-1234-1234-1234-123456789012',onNotice(fn){onNotice=fn;},onState(fn){onState=fn;},onLog(fn){onLog=fn;},state:async()=>state,save:async raw=>{
     saved=validate(raw);state={...state,config:saved};return state;
   }};

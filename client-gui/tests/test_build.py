@@ -1,7 +1,9 @@
 """通过替身 Docker 验证构建入口，不执行镜像制作。"""
 import json
+import ast
 import os
 import pathlib
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -24,6 +26,36 @@ elif a[0]=='create': print('fake-container')
 elif a[0]=='cp':
     d=pathlib.Path(a[-1]); (d/'flow.zip').write_bytes(b'zip'); (d/'flow.zip.sha256').write_text('checksum')
 '''
+
+
+def compiler_sources():
+    """读取核心编译阶段的显式 COPY 输入，不使用打包阶段的完整 build 目录。"""
+    dockerfile=(SOURCE/'build/Dockerfile').read_text().replace('\\\n',' ')
+    stages=dockerfile.split('FROM ')
+    compiler=next(stage for stage in stages if stage.splitlines()[0].endswith(' AS core-compiler'))
+    sources=[]
+    for line in compiler.splitlines():
+        words=shlex.split(line,comments=True)
+        if words and words[0]=='COPY':
+            if words[-1]!='/workspace/build/' or any(word.startswith('--') for word in words[1:]):
+                raise AssertionError('核心编译阶段 COPY 格式需要同步输入检查')
+            sources.extend(words[1:-1])
+    return sources
+
+
+class CompilerInputs(unittest.TestCase):
+    def test_patch_dependencies_are_in_compiler_stage(self):
+        patch=ast.parse((SOURCE/'build/patch-core.py').read_text(encoding='utf-8'))
+        required={'build/versions.json','build/IDR-build-client-sh','build/patch-core.py'}
+        for node in ast.walk(patch):
+            if (isinstance(node,ast.BinOp) and isinstance(node.op,ast.Div)
+                and isinstance(node.left,ast.Attribute) and node.left.attr=='parent'
+                and isinstance(node.right,ast.Constant) and isinstance(node.right.value,str)):
+                required.add('build/'+node.right.value)
+        copied=set(compiler_sources())
+        self.assertFalse(required-copied,'核心编译阶段未复制补丁输入：'+', '.join(sorted(required-copied)))
+        for name in copied:
+            self.assertTrue((SOURCE/name).is_file(),'构建输入文件不存在：'+name)
 
 
 @unittest.skipIf(os.name=='nt','请在 Linux 或 WSL 执行')
