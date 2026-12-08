@@ -257,3 +257,11 @@ test('线路选择、参数保存、手动重启会取消旧任务并监控新�
     assert.equal(calls[0],'cancel');assert.equal(calls.at(-1),h.store.config.selected);
   }
 });
+
+
+test('系统代理已开启时保存监听端口，核心和系统代理同步更新为新端口',async()=>{
+  const h=setup(),ports=[];h.store.config.systemProxy='rule';h.next.systemProxy='rule';h.next.port=2082;
+  h.core.reload=async c=>ports.push(['core',c.port]);
+  h.context.system.enable=async(port,bypassLAN)=>ports.push(['system',port,bypassLAN]);
+  await h.save();assert.deepEqual(ports,[['core',2082],['system',2082,true]]);assert.equal(h.store.config.port,2082);
+});

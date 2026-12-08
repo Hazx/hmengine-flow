@@ -4,7 +4,7 @@ HMengine-Flow 桌面客户端使用 Electron 提供操作界面、使用 mihomo 
 
 [返回项目介绍](../README.md) · [服务端说明](../server-docker/README.md) · [Docker 客户端说明](../client-docker/README.md)
 
-项目版本：`1.1.2`。
+项目版本：`1.1.3`。
 
 当前线路在启动、切换或连接参数更新后立即检查，并在运行期间每 30 秒检查一次；核心报告连接失败时也会立即复核。检查使用独立的 AnyTLS 认证心跳，不访问目标网站，不依赖测速端点开关，不影响现有连接。首次失败后，每隔 5 秒重试一次，最多额外重试 3 次；成功后清零计数，连续失败则停止核心并恢复系统代理。切换线路、保存设置、手动重启或退出会取消旧任务，不自动切换其他线路。
 
@@ -119,7 +119,7 @@ macOS 应用包含临时签名，不包含 Developer ID 签名和 Apple 公证�
 复制整个程序目录即可建立独立实例。各实例需设置不同端口，并分别保存线路、规则和偏好。同一目录重复启动会打开已有窗口。系统代理是当前用户的共享设置，同一时间仅允许一个实例接管。
 
 ```text
-HMengine-Flow-1.1.2-<系统>-<架构>/
+HMengine-Flow-1.1.3-<系统>-<架构>/
 ├── 程序及 Electron 运行文件
 ├── README.md
 ├── THIRD-PARTY-NOTICES.txt  # 许可、版权、组件清单及源码修改材料
@@ -187,8 +187,8 @@ docker image rm '具体的构建镜像名:标签'
 产物写入 `output/`，例如：
 
 ```text
-HMengine-Flow-1.1.2-windows-amd64.zip
-HMengine-Flow-1.1.2-windows-amd64.zip.sha256
+HMengine-Flow-1.1.3-windows-amd64.zip
+HMengine-Flow-1.1.3-windows-amd64.zip.sha256
 ```
 
 运行目录只包含应用、核心、规则快照及许可证，不包含编译器、APT 下载包、源码缓存或构建代理配置。

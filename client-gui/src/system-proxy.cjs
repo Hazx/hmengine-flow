@@ -12,7 +12,7 @@ const appleQuote = s => '"' + s.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"
 class WindowsProxy {
   async read() { return this.call({ action: 'get' }); }
   async write(value) { await this.call({ action: 'set', value }); }
-  target(port, bypassLAN) { return { flags: 3, server: `http=127.0.0.1:${port};https=127.0.0.1:${port}`, bypass: bypassLAN ? '<local>;localhost;127.*;10.*;192.168.*;169.254.*;[::1];*.local;*.lan;' + Array.from({length:16}, (_,i)=>`172.${i+16}.*`).join(';') : '', pac: '' }; }
+  target(port, bypassLAN) { return { flags: 3, server: `127.0.0.1:${port}`, bypass: bypassLAN ? '<local>;localhost;127.*;10.*;192.168.*;169.254.*;[::1];*.local;*.lan;' + Array.from({length:16}, (_,i)=>`172.${i+16}.*`).join(';') : '', pac: '' }; }
   async call(value) { return JSON.parse(await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'platform', 'windows-proxy.ps1')], JSON.stringify(value))); }
 }
 class GnomeProxy {
