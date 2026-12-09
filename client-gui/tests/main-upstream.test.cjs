@@ -362,3 +362,14 @@ test('复制等待异步写入完成后才能提示成功，随后检测和导�
   await pending;assert.equal(await vm.runInContext('clipboardLineAvailable()',h.context),true);
   assert.equal((await vm.runInContext('importClipboardLine()',h.context)).password,'async-secret');
 });
+
+
+test('连接读取IPC仅接受本窗口且不阻塞配置队列、不启动核心或改变配置',async()=>{
+  const h=sortingMainSetup(),handlers=new Map(),sender={mainFrame:{},send(){}};let calls=0;
+  h.core.connections=async()=>{calls++;return {running:false,generation:0,connections:[]};};h.context.sender=sender;h.context.ipcMain={handle:(name,handler)=>handlers.set(name,handler)};h.context.updateRules=async()=>{};
+  vm.runInContext('win={webContents:sender,isDestroyed:()=>false}',h.context);vm.runInContext(source.slice(source.indexOf('function bindIPC()'),source.indexOf("app.on('second-instance'")),h.context);vm.runInContext('bindIPC();queue=new Promise(()=>{})',h.context);
+  const handler=handlers.get('flow:connections');await assert.rejects(handler({sender:{},senderFrame:{}}),/不允许的调用来源/);
+  const event={sender,senderFrame:sender.mainFrame};const result=await Promise.race([handler(event),new Promise((_,reject)=>setTimeout(()=>reject(Error('read blocked by configuration queue')),200))]);
+  assert.equal(result.ok,true);assert.equal(calls,1);assert.deepEqual(h.store.config,h.original);
+  h.core.connections=async()=>{throw Error('temporary');};assert.equal((await handler(event)).ok,false);assert.equal(h.logs.length,0);
+});

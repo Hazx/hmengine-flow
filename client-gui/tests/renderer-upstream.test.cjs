@@ -27,7 +27,7 @@ async function setup() {
     now=end;
   }
   function disconnect(node) {node.isConnected=false;for(const child of node.children)disconnect(child);}
-  function element() { const node={ value:'',textContent:'',className:'',hidden:false,checked:false,disabled:false,hovered:false,inert:false,isConnected:true,dataset:{},
+  function element() { const node={ value:'',textContent:'',className:'',hidden:false,checked:false,disabled:false,hovered:false,inert:false,isConnected:true,dataset:{},style:{},
     children:[],append(...nodes){for(const n of nodes){n.parentNode=this;this.children.push(n);}},replaceChildren(){for(const n of this.children)disconnect(n);this.children=[];},
     setAttribute(name,value){this.attributes??={};this.attributes[name]=String(value);},getAttribute(name){return this.attributes?.[name]??null;},
     setCustomValidity(value){this.validationMessage=value;},
@@ -59,7 +59,7 @@ async function setup() {
   const settings=nodes.get('settings-form').elements;
   nodes.get('upstream-fields').querySelectorAll=()=>['upstreamHost','upstreamPort','upstreamUsername','upstreamPassword'].map(k=>settings[k]);
   const c=defaults();c.lines=[{id:'12345678-1234-1234-1234-123456789012',name:'line',host:'203.0.113.1',port:8443,password:'secret',sni:'server.example',trust:'system'}];c.selected=c.lines[0].id;
-  let state={config:validate(c),running:false,logs:[],rules:{},directory:'/portable',version:'1.2.1'}, saved, onState, onLog, onNotice;
+  let state={config:validate(c),running:false,logs:[],rules:{},directory:'/portable',version:'1.3.0'}, saved, onState, onLog, onNotice;
   const flow={clipboardLineAvailable:async()=>false,copyLine:async()=>{},importClipboardLine:async()=>{throw new Error('没有可导入的线路');},reorderLines:async ids=>{saved=validate({...state.config,lines:ids.map(id=>state.config.lines.find(line=>line.id===id))});state={...state,config:saved};return state;},newID:async()=>'22345678-1234-1234-1234-123456789012',onNotice(fn){onNotice=fn;},onState(fn){onState=fn;},onLog(fn){onLog=fn;},state:async()=>state,save:async raw=>{
     saved=validate(raw);state={...state,config:saved};return state;
   }};
@@ -68,7 +68,7 @@ async function setup() {
     querySelector(query){const id=query.match(/^\[data-edit-line="([^"]+)"\]$/)?.[1];const find=node=>{if(node.dataset.editLine===id)return node;for(const c of node.children){const result=find(c);if(result)return result;}return null;};return id?find(nodes.get('line-list')):null;},
     getElementById(id){assert.ok(nodes.has(id),`missing DOM node ${id}`);return nodes.get(id);},
     createElement:element,querySelectorAll(query){return query==='[data-tab]'?navigation:[...nodes.values()];}};
-  const context=vm.createContext({document,window:{flow,matchMedia:()=>({matches:reducedMotion})},confirm:()=>true,setTimeout,clearTimeout,performance:{now:()=>now}});vm.runInContext(source,context);
+  const context=vm.createContext({document,window:{flow,matchMedia:()=>({matches:reducedMotion})},confirm:()=>true,setTimeout,clearTimeout,performance:{now:()=>now}});vm.runInContext(fs.readFileSync(path.join(__dirname,'../src/connections.cjs'),'utf8'),context);vm.runInContext(source,context);
   await new Promise(resolve=>setImmediate(resolve));
   return {nodes,settings,flow,context,document,navigation,advance,lineSave,reduceMotion(){reducedMotion=true;},key(key,shiftKey=false){const e={key,shiftKey,prevented:false,preventDefault(){this.prevented=true;}};for(const fn of listeners.get('keydown')||[])fn(e);return e;},get timerCount(){return timers.size;},get saved(){return saved;},get config(){return state.config;},
     get current(){return state;},emit(running){state={...state,running};onState(state);},notice(text,success=false){onNotice({text,success});},log(line){onLog(line);}};
@@ -483,4 +483,13 @@ test('关闭中重新打开不被旧计时器隐藏，减少动态效果时按�
   const h=await setup();await vm.runInContext('editLine(state.config.lines[0])',h.context);h.nodes.get('cancel-line').onclick();
   h.advance(90);await vm.runInContext('editLine(state.config.lines[0])',h.context);h.advance(200);assert.equal(h.nodes.get('line-transfer').hidden,false);assert.equal(h.nodes.get('line-modal').hidden,false);
   h.reduceMotion();h.nodes.get('cancel-line').onclick();h.advance(0);assert.equal(h.nodes.get('line-transfer').hidden,true);assert.equal(h.nodes.get('line-modal').hidden,true);
+});
+
+
+test('当前连接导航位于设置前，进入读取、离开暂停，不改变其他页面表单',async()=>{
+  const h=await setup();let calls=0;h.flow.connections=async()=>{calls++;return {running:true,generation:1,connections:[]};};
+  assert.deepEqual(h.navigation.map(node=>node.dataset.tab),['lines','rules','connections','settings','logs']);
+  h.settings.port.value='9999';h.emit(true);h.navigation.find(node=>node.dataset.tab==='connections').onclick();await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(calls,1);assert.equal(h.nodes.get('tab-connections').hidden,false);assert.equal(h.nodes.get('tab-settings').hidden,true);assert.equal(h.document.title,'HMengine-Flow');
+  h.navigation.find(node=>node.dataset.tab==='settings').onclick();h.advance(3000);assert.equal(calls,1);assert.equal(h.nodes.get('tab-connections').hidden,true);
 });

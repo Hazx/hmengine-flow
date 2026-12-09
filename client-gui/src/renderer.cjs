@@ -3,6 +3,7 @@ const $ = id => document.getElementById(id);
 let state, editing = null, certificate = '', busy = false;
 let lineDrag = null, deferredRender = null;
 const latencies = new Map();
+const connectionsPage = new window.HMFlowConnections.ConnectionsPage({ document, api: window.flow });
 let messageTimer = null, messageFadeTimer = null, messageRemaining = 0, messageStarted = 0;
 function clearMessageTimers() {
   clearTimeout(messageTimer); clearTimeout(messageFadeTimer);
@@ -54,7 +55,7 @@ function render(next, fillForms = false) {
     }
     finishLineDrag(false);
   }
-  state = next; const c = state.config;
+  state = next; const c = state.config; connectionsPage.setRunning(Boolean(state.running));
   document.title = state.running ? 'HMengine-Flow' : 'HMengine-Flow （核心已停止）';
   $('version').textContent = state.version; $('mode').value = c.systemProxy;
   $('directory').textContent = `配置目录：${state.directory}/data`;
@@ -235,8 +236,9 @@ function upstreamFields() {
 }
 for (const nav of document.querySelectorAll('[data-tab]')) nav.onclick = () => {
   for (const x of document.querySelectorAll('[data-tab]')) x.classList.toggle('active', x === nav);
-  for (const x of ['lines','rules','settings','logs']) $('tab-' + x).hidden = x !== nav.dataset.tab;
+  for (const x of ['lines','rules','connections','settings','logs']) $('tab-' + x).hidden = x !== nav.dataset.tab;
   $('title').textContent = nav.textContent;
+  connectionsPage.setActive(nav.dataset.tab === 'connections');
   if (state) render(state, true);
 };
 $('add-line').onclick = () => task(() => editLine(null, $('add-line')));

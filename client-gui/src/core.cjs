@@ -20,16 +20,17 @@ class Core extends EventEmitter {
     if (process.platform !== 'win32') { fs.mkdirSync(socketDir, { recursive: true, mode: 0o700 }); fs.chmodSync(socketDir, 0o700); }
     this.endpoint = process.platform === 'win32' ? `\\\\.\\pipe\\hmflow-${user}-${this.key}` : path.join(socketDir, `${this.key}.sock`);
     this.binary = path.join(resources, 'core', process.platform === 'win32' ? 'mihomo.exe' : 'mihomo');
-    this.running = false; this.child = null; this.stderr = '';
+    this.running = false; this.child = null; this.stderr = ''; this.connectionGeneration = 0; this.connectionQuery = null;
     this.outputClosed = Promise.resolve();
   }
-  request(method, route, data, timeout = 12000, signal) {
+  request(method, route, data, timeout = 12000, signal, maxBytes = 4 * 1024 * 1024) {
     return new Promise((resolve, reject) => {
       const body = data === undefined ? undefined : JSON.stringify(data);
       const req = http.request({ socketPath: this.endpoint, path: route, method, signal,
         headers: body ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) } : {} }, res => {
-        let text = ''; res.setEncoding('utf8');
-        res.on('data', part => { text += part; if (text.length > 4 * 1024 * 1024) req.destroy(new Error('核心响应过大')); });
+        let text = '', received = 0; res.setEncoding('utf8');
+        res.on('data', part => { text += part; received += Buffer.byteLength(part); if (received > maxBytes) req.destroy(new Error('核心响应过大')); });
+        res.on('error', reject); res.on('aborted', () => reject(new Error('核心响应中断')));
         res.on('end', () => { if (res.statusCode >= 400) return reject(Object.assign(new Error(`核心接口失败：HTTP ${res.statusCode}`), { statusCode: res.statusCode }));
           try { resolve(text ? JSON.parse(text) : null); } catch { reject(new Error('核心响应格式错误')); } });
       });
@@ -83,7 +84,7 @@ class Core extends EventEmitter {
     await this.checkConfig(file, config);
     const child = this.spawnProcess(this.binary, ['-d', this.directory, '-f', file], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...coreEnvironment(), HMFLOW_PARENT_WATCH: '1' } });
     child.stdin.on('error', () => {});
-    this.child = child;
+    this.child = child; this.connectionGeneration++;
     this.outputClosed = new Promise(resolve => child.once('close', resolve));
     child.on('error', err => this.log('error', `核心进程错误：${err.code || '启动失败'}`));
     pipeLogs(child.stdout, line => this.receiveLine(child, line));
@@ -131,6 +132,18 @@ class Core extends EventEmitter {
     if (typeof result?.ok !== 'boolean') throw new Error('核心线路状态响应无效');
     return result.ok;
   }
+  async connections() {
+    const child = this.child, generation = this.connectionGeneration || 0;
+    if (!this.running || !child) return { running: false, generation, connections: [] };
+    if (this.connectionQuery?.child === child) return this.connectionQuery.promise;
+    const promise = (async () => {
+      const snapshot = await this.request('GET', '/connections', undefined, 2000, undefined, 32 * 1024 * 1024);
+      if (this.child !== child || !this.running) throw new Error('核心状态已变化，请重新读取连接');
+      return { running: true, generation, connections: normalizeConnections(snapshot) };
+    })();
+    const query = { child, promise }; this.connectionQuery = query;
+    try { return await promise; } finally { if (this.connectionQuery === query) this.connectionQuery = null; }
+  }
   async latency(id) {
     try {
       const target = 'http://latency.hmengine-flow.invalid/ping';
@@ -144,6 +157,24 @@ class Core extends EventEmitter {
       throw err;
     }
   }
+}
+function normalizeConnections(snapshot) {
+  const rows = snapshot?.connections === null ? [] : snapshot?.connections;
+  if (!Array.isArray(rows) || rows.length > 100000) throw new Error('核心连接列表格式或数量无效');
+  const ids = new Set();
+  return rows.map(row => {
+    const metadata = row?.metadata, id = row?.id;
+    const rawPort = metadata?.destinationPort;
+    const port = typeof rawPort === 'string' && /^[0-9]{1,5}$/.test(rawPort) ? Number(rawPort) : rawPort;
+    let host = typeof metadata?.host === 'string' ? metadata.host : '';
+    if (!host) { host = metadata?.destinationIP; if (typeof host !== 'string' || !net.isIP(host)) throw new Error('核心连接目标无效'); }
+    const started = typeof row?.start === 'string' ? Date.parse(row.start) : NaN;
+    if (typeof id !== 'string' || !id || id.length > 128 || ids.has(id) || !Number.isFinite(started) || host.length > 1024 || /[\x00-\x20\x7f]/.test(host) || !Number.isInteger(port) || port < 1 || port > 65535 || !Number.isSafeInteger(row.upload) || row.upload < 0 || !Number.isSafeInteger(row.download) || row.download < 0) throw new Error('核心连接数据无效');
+    ids.add(id);
+    const address = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
+    const target = `${net.isIP(address) === 6 ? '[' + address + ']' : address}:${port}`;
+    return { id, target, started, upload: row.upload, download: row.download };
+  });
 }
 function checkDetails(output, config) {
   let text = ['stderr', 'stdout'].map(name => Buffer.concat(output[name]).toString('utf8')).filter(Boolean).join('\n');

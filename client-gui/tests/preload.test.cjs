@@ -36,3 +36,9 @@ test('分享桥接仅开放线路复制、检测和导入，不暴露通用剪�
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../src/preload.cjs'),'utf8'),{require:()=>electron});
   assert.equal(await api.clipboardLineAvailable(),true);await api.copyLine({name:'draft'});await api.importClipboardLine();assert.deepEqual(calls.map(item=>item[0]),['flow:clipboardLineAvailable','flow:copyLine','flow:importClipboardLine']);assert.equal(api.readText,undefined);assert.equal(api.writeText,undefined);
 });
+
+
+test('连接页面桥接使用只读连接接口并传播读取错误',async()=>{
+  let api,fail=false;const calls=[];const electron={contextBridge:{exposeInMainWorld(_name,value){api=value;}},ipcRenderer:{on(){},async invoke(name){calls.push(name);return fail?{ok:false,error:'temporary'}:{ok:true,value:{running:true,generation:1,connections:[]}};}}};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../src/preload.cjs'),'utf8'),{require:()=>electron});assert.equal((await api.connections()).running,true);assert.deepEqual(calls,['flow:connections']);fail=true;await assert.rejects(api.connections(),/temporary/);
+});

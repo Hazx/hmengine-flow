@@ -149,7 +149,7 @@ def package(target, arch):
         plist = app / 'Contents/Info.plist'
         info = plistlib.loads(plist.read_bytes())
         info.update(CFBundleDisplayName='HMengine-Flow', CFBundleName='HMengine-Flow', CFBundleIdentifier='net.hazx.hmengine-flow',
-                    CFBundleExecutable='HMengine-Flow', CFBundleVersion='1.2.1', CFBundleShortVersionString='1.2.1',
+                    CFBundleExecutable='HMengine-Flow', CFBundleVersion='1.3.0', CFBundleShortVersionString='1.3.0',
                     CFBundleIconFile='hmflow.icns', LSMinimumSystemVersion='14.0')
         plist.write_bytes(plistlib.dumps(info))
         (app / 'Contents/MacOS/Electron').rename(app / 'Contents/MacOS/HMengine-Flow')

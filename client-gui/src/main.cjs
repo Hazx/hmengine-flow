@@ -43,7 +43,7 @@ function log(level, message) {
   if (win && !win.isDestroyed()) win.webContents.send('flow:log', entry);
 }
 function serialize(task) { const pending = queue.then(task); queue = pending.catch(() => {}); return pending; }
-function state() { return { config: store.config, running: core.running, rules: rules.status(), directory: root, logs, version: '1.2.1' }; }
+function state() { return { config: store.config, running: core.running, rules: rules.status(), directory: root, logs, version: '1.3.0' }; }
 function notify() { refreshTray(); if (win && !win.isDestroyed()) win.webContents.send('flow:state', state()); }
 function showWindow() { if (win) { win.show(); if (win.isMinimized()) win.restore(); win.focus(); } }
 async function openLogDirectory() {
@@ -199,7 +199,7 @@ async function importClipboardLine() {
 }
 function bindIPC() {
   const handlers = {
-    state: () => state(), save: value => saveConfig(value), reorderLines, clipboardLineAvailable, copyLine, importClipboardLine, openLogDirectory: () => openLogDirectory(), clearLogs: () => clearLogs(),
+    state: () => state(), connections: () => core.connections(), save: value => saveConfig(value), reorderLines, clipboardLineAvailable, copyLine, importClipboardLine, openLogDirectory: () => openLogDirectory(), clearLogs: () => clearLogs(),
     start: async () => { await start(); notify(); return state(); },
     stop: async () => { await stop(); return state(); }, restart: async () => { await restartCore(); return state(); }, select,
     mode: async mode => { await setMode(mode); return state(); },
@@ -217,11 +217,12 @@ function bindIPC() {
     if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) throw new Error('不允许的调用来源');
     try {
       if (['start','stop','restart','select','save','mode'].includes(name)) retry?.cancel();
-      return { ok: true, value: await serialize(() => handler(value)) };
+      return { ok: true, value: await (name === 'connections' ? handler() : serialize(() => handler(value))) };
     }
     catch (err) {
       if (['start','stop','restart','select','save','mode'].includes(name)) monitorLine();
-      log('error', err.message); return { ok: false, error: redact(err.message) };
+      if (name !== 'connections') log('error', err.message);
+      return { ok: false, error: redact(err.message) };
     }
   });
 }
