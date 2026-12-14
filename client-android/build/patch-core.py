@@ -98,6 +98,33 @@ replace('dns/client.go', 'func (c *client) ExchangeContext(ctx context.Context, 
 with (root / 'dns/hmflow_dns.go').open('w', encoding='utf-8', newline='\n') as output:
     output.write((pathlib.Path(__file__).parent / 'hmflow_dns.go').read_text(encoding='utf-8'))
 
+# 标记拨号、TLS 和认证写入阶段，保留原始错误链供核心内部分类。
+replace('transport/anytls/client.go', '''conn, err := c.dialer.DialContext(ctx, N.NetworkTCP, c.server)
+	if err != nil {
+		return nil, err
+	}''', '''conn, err := c.dialer.DialContext(ctx, N.NetworkTCP, c.server)
+	if err != nil {
+		return nil, hmflowHealthError{"dial", err}
+	}''')
+replace('transport/anytls/client.go', '''tlsConn, err := vmess.StreamTLSConn(ctx, conn, c.tlsConfig)
+	if err != nil {
+		conn.Close()
+		return nil, err
+	}''', '''tlsConn, err := vmess.StreamTLSConn(ctx, conn, c.tlsConfig)
+	if err != nil {
+		conn.Close()
+		return nil, hmflowHealthError{"tls", err}
+	}''')
+replace('transport/anytls/client.go', '''_, err = b.WriteTo(tlsConn)
+	if err != nil {
+		tlsConn.Close()
+		return nil, err
+	}''', '''_, err = b.WriteTo(tlsConn)
+	if err != nil {
+		tlsConn.Close()
+		return nil, hmflowHealthError{"heartbeat", err}
+	}''')
+
 # 原生认证心跳及固定格式的连接失败事件，与目标网站/测速端点独立。
 replace('transport/anytls/client.go', '\tb := buf.NewPacket()', '\tstop := context.AfterFunc(ctx, func() { _ = conn.Close() })\n\tdefer stop()\n\n\tb := buf.NewPacket()')
 with (root / 'transport/anytls/hmflow_health.go').open('w', encoding='utf-8', newline='\n') as output:

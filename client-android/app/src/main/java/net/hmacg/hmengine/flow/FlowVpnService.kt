@@ -62,7 +62,17 @@ class FlowVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action ?: return START_NOT_STICKY
         if (action in listOf("connect", "apply", "reconnect")) {
-            startForeground(1, notification("正在连接…"), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            try {
+                startForeground(1, notification("正在连接…"), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } catch (_: SecurityException) {
+                reportConnectionFailure(ConnectionFailure.VPN)
+                stopSelf()
+                return START_NOT_STICKY
+            } catch (_: IllegalStateException) {
+                reportConnectionFailure(ConnectionFailure.VPN)
+                stopSelf()
+                return START_NOT_STICKY
+            }
         }
         command(action)
         return START_NOT_STICKY
@@ -90,21 +100,47 @@ class FlowVpnService : VpnService() {
         scope.launch {
             operations.withLock {
                 if (ticket != epoch.get()) return@withLock
-                if (action == "disconnect") { shutdown(); stopSelf(); return@withLock }
+                if (action == "disconnect") {
+                    shutdown()
+                    Diagnostics.info(repo.config.value.logLevel, "VPN 已断开")
+                    stopSelf()
+                    return@withLock
+                }
                 val previous = active
+                Diagnostics.info(repo.config.value.logLevel, when (action) {
+                    "apply" -> "正在应用新的 VPN 配置"
+                    "reconnect" -> "网络已变化，正在重新连接"
+                    else -> "正在连接 VPN"
+                })
                 try {
                     val c = repo.config.value
                     // Validate the app selection and core configuration before replacing a live VPN.
-                    configuredBuilder(c); CoreConfig.make(c, repo.directory.path)
-                    connect(c, ticket)
-                } catch (_: CancellationException) { throw CancellationException() }
-                catch (e: Exception) {
+                    val config = connectionStep(ConnectionFailure.CONFIG) { CoreConfig.make(c, repo.directory.path) }
+                    val builder = connectionStep(ConnectionFailure.APPLICATIONS) { configuredBuilder(c) }
+                    connect(c, ticket, builder, config)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (e: Exception) {
+                    val failure = (e as? ConnectionException)?.failure ?: ConnectionFailure.OTHER
                     shutdown()
                     if (ticket != epoch.get()) return@withLock
+                    reportConnectionFailure(failure)
                     if (previous != null && action == "apply") {
-                        try { repo.save(previous); connect(previous, ticket); notice("新配置连接失败，已恢复原配置"); return@withLock } catch (_: Exception) { shutdown() }
+                        try {
+                            repo.save(previous)
+                            connect(previous, ticket, configuredBuilder(previous), CoreConfig.make(previous, repo.directory.path))
+                            notice("新配置连接失败，已恢复原配置")
+                            return@withLock
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (restore: Exception) {
+                            val reason = (restore as? ConnectionException)?.failure ?: ConnectionFailure.OTHER
+                            Diagnostics.error("恢复原配置失败 [${reason.code}] ${reason.description}")
+                            shutdown()
+                            notice("连接失败 · ${failure.description}")
+                        }
                     }
-                    notice("连接失败，请检查线路、证书、应用选择和网络"); stopSelf()
+                    stopSelf()
                 }
             }
         }
@@ -124,17 +160,24 @@ class FlowVpnService : VpnService() {
         }
         return b
     }
-    private fun connect(c: AppConfig, ticket: Int) {
+    private fun connect(c: AppConfig, ticket: Int, builder: Builder, config: String) {
         shutdown(false)
         Session.state.value = ConnectionState("connecting", c.selected, busy = true)
-        repo.initializeRules()
-        val fd = configuredBuilder(c).establish() ?: error("VPN 授权已撤销")
+        connectionStep(ConnectionFailure.RULES) { repo.initializeRules() }
+        val fd = connectionStep(ConnectionFailure.VPN) {
+            builder.establish() ?: throw ConnectionException(ConnectionFailure.VPN)
+        }
         tun = fd
         nativeToken = Session.tokens.incrementAndGet()
-        native.value(native.start(CoreConfig.make(c, repo.directory.path), repo.directory.path, c.selected, fd.fd, nativeToken))
+        connectionStep(ConnectionFailure.OTHER) {
+            native.value(native.start(config, repo.directory.path, c.selected, fd.fd, nativeToken))
+        }
         if (ticket != epoch.get()) { shutdown(); return }
-        val saved = c.copy(lastConnected = c.selected); repo.save(saved); active = saved
+        val saved = c.copy(lastConnected = c.selected)
+        connectionStep(ConnectionFailure.STORAGE) { repo.save(saved) }
+        active = saved
         Session.state.value = ConnectionState("on", c.selected)
+        Diagnostics.info(c.logLevel, "VPN 已连接，AnyTLS 认证心跳通过")
         updateNotification(c.lines.first { it.id == c.selected }.name)
         rulesJob?.cancel()
         rulesJob = scope.launch {
@@ -157,7 +200,10 @@ class FlowVpnService : VpnService() {
         scope.launch {
             var delay: Int? = null; var error = ""
             try { delay = (native.value(native.latency()) as Number).toInt() }
-            catch (_: Exception) { error = "测速失败，请检查服务端测速功能及线路状态" }
+            catch (_: Exception) {
+                error = "测速失败，请检查服务端测速功能及线路状态"
+                if (ticket == epoch.get()) Diagnostics.warn(repo.config.value.logLevel, error)
+            }
             if (ticket == epoch.get() && Session.state.value.phase == "on") Session.state.value = Session.state.value.copy(busy = false, latency = delay, message = error)
         }
     }
@@ -185,11 +231,28 @@ class FlowVpnService : VpnService() {
                 runCatching { native.value(native.reload(CoreConfig.make(before, repo.directory.path))) }; throw e
             }
             notice("规则已更新")
-        } catch (_: Exception) { notice("规则更新失败，保留原规则") }
+        } catch (_: Exception) {
+            Diagnostics.warn(before.logLevel, "规则更新失败，保留原规则")
+            notice("规则更新失败，保留原规则")
+        }
         finally { if (ticket == epoch.get() && Session.state.value.phase == "on") Session.state.value = Session.state.value.copy(busy = false) }
     }
     private fun notice(message: String) { if (Session.owner === this) Session.state.value = Session.state.value.copy(message = message) }
-    override fun onRevoke() { command("disconnect"); super.onRevoke() }
+    private fun reportConnectionFailure(reason: ConnectionFailure) {
+        Diagnostics.error("连接失败 [${reason.code}] ${reason.description}")
+        notice("连接失败 · ${reason.description}")
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        Diagnostics.log.closeSession()
+        super.onTaskRemoved(rootIntent)
+    }
+
+    override fun onRevoke() {
+        Diagnostics.warn(repo.config.value.logLevel, "系统 VPN 授权已撤销")
+        command("disconnect")
+        super.onRevoke()
+    }
     override fun onDestroy() {
         epoch.incrementAndGet(); scope.cancel()
         // A blocked native start still needs this fd; close after its serialized cleanup.

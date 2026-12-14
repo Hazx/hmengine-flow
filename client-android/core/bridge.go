@@ -25,6 +25,7 @@ import (
 	"github.com/metacubex/mihomo/hub/executor"
 	LC "github.com/metacubex/mihomo/listener/config"
 	"github.com/metacubex/mihomo/listener/sing_tun"
+	"github.com/metacubex/mihomo/transport/anytls"
 	"github.com/metacubex/mihomo/tunnel"
 )
 
@@ -45,6 +46,13 @@ func answer(value any, err error) *C.char {
 	data, _ := json.Marshal(result)
 	return C.CString(string(data))
 }
+
+// startFailure shares only fixed failure codes with the Android UI.
+func startFailure(code string) *C.char {
+	data, _ := json.Marshal(map[string]any{"ok": false, "code": code})
+	return C.CString(string(data))
+}
+
 func protect(_ string, _ string, conn syscall.RawConn) error {
 	success := false
 	err := conn.Control(func(fd uintptr) { success = C.hm_protect(C.int(fd)) != 0 })
@@ -62,14 +70,14 @@ func HMStart(config *C.char, home *C.char, selected *C.char, fd C.int, token C.l
 	engine.Lock()
 	defer engine.Unlock()
 	if engine.cancel != nil {
-		return answer(nil, errors.New("already running"))
+		return startFailure("config")
 	}
 	engine.token = int64(token)
 	M.SetHomeDir(C.GoString(home))
 	dialer.DefaultSocketHook = protect
 	cfg, err := executor.ParseWithBytes([]byte(C.GoString(config)))
 	if err != nil {
-		return answer(nil, err)
+		return startFailure("config")
 	}
 	executor.ApplyConfig(cfg, true)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -78,19 +86,20 @@ func HMStart(config *C.char, home *C.char, selected *C.char, fd C.int, token C.l
 	proxy := tunnel.Proxies()[engine.selected]
 	if proxy == nil {
 		cleanup()
-		return answer(nil, errors.New("missing proxy"))
+		return startFailure("config")
 	}
 	health, ok := proxy.Adapter().(interface{ HMFlowHealth(context.Context) error })
 	probe, stop := context.WithTimeout(ctx, 8*time.Second)
 	if !ok {
-		err = errors.New("missing health")
-	} else {
-		err = health.HMFlowHealth(probe)
+		stop()
+		cleanup()
+		return startFailure("config")
 	}
+	err = health.HMFlowHealth(probe)
 	stop()
 	if err != nil {
 		cleanup()
-		return answer(nil, err)
+		return startFailure(anytls.HMFlowHealthCode(err))
 	}
 	// The imported-TUN wrapper duplicates fd at ownership transfer; Kotlin retains its fd.
 	options := LC.Tun{Enable: true, Device: "HMengine-Flow", Stack: M.TunGvisor,
@@ -101,7 +110,7 @@ func HMStart(config *C.char, home *C.char, selected *C.char, fd C.int, token C.l
 	engine.tun, err = sing_tun.New(options, tunnel.Tunnel)
 	if err != nil {
 		cleanup()
-		return answer(nil, err)
+		return startFailure("tun")
 	}
 	return answer(nil, nil)
 }

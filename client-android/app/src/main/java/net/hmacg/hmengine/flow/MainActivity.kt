@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -41,8 +42,14 @@ internal typealias SavePageFrame = @Composable (save: () -> Unit, content: @Comp
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Diagnostics.log.openSession()
         setContent { MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF376AC4))) { FlowScreen() } }
     }
+    override fun onDestroy() {
+        if (isFinishing) Diagnostics.log.closeSession()
+        super.onDestroy()
+    }
+
     private fun send(action: String, foreground: Boolean = false) {
         val intent = Intent(this, FlowVpnService::class.java).setAction(action)
         if (foreground) startForegroundService(intent) else startService(intent)
@@ -56,6 +63,12 @@ class MainActivity : ComponentActivity() {
         var editing by remember { mutableStateOf<Line?>(null) }
         var editor by remember { mutableStateOf(false) }
         var saving by remember { mutableStateOf(false) }
+        var showLogs by remember { mutableStateOf(false) }
+        BackHandler(enabled = !editor && !showLogs) {
+            Diagnostics.log.closeSession()
+            finishAndRemoveTask()
+        }
+        if (showLogs) LogWindow { showLogs = false }
         val scope = rememberCoroutineScope(); val snackbar = remember { SnackbarHostState() }
         fun tell(text: String) { scope.launch { snackbar.showSnackbar(text) } }
         fun save(next: AppConfig, success: () -> Unit = {}) {
@@ -76,12 +89,26 @@ class MainActivity : ComponentActivity() {
                 finally { saving = false }
             }
         }
+        fun startVpn() {
+            try {
+                send("connect", true)
+            } catch (_: SecurityException) {
+                Diagnostics.error("系统拒绝启动 VPN 前台服务")
+                tell("系统拒绝启动 VPN，请检查 VPN 授权")
+            } catch (_: IllegalStateException) {
+                Diagnostics.error("当前状态无法启动 VPN 前台服务")
+                tell("无法启动 VPN，请在应用前台重试")
+            }
+        }
         val vpnPermission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-            if (it.resultCode == RESULT_OK) send("connect", true) else tell("未获得 VPN 授权")
+            if (it.resultCode == RESULT_OK) startVpn() else {
+                Diagnostics.error("未获得系统 VPN 授权")
+                tell("未获得 VPN 授权")
+            }
         }
         val requestVpn = {
             val request = VpnService.prepare(this@MainActivity)
-            if (request == null) send("connect", true) else vpnPermission.launch(request)
+            if (request == null) startVpn() else vpnPermission.launch(request)
         }
         val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { requestVpn() }
         fun connect() {
@@ -148,7 +175,7 @@ class MainActivity : ComponentActivity() {
             2 -> RulesPage(c, saveFrame, { save(it) }, ::tell, {
                 if (session.phase == "on") send("rules") else tell("请先连接线路再更新规则")
             })
-            3 -> SettingsPage(c, saveFrame, { save(it) }, ::tell)
+            3 -> SettingsPage(c, saveFrame, { save(it) }, ::tell) { showLogs = true }
         }
         if (editor) LineEditor(editing, { editor = false }, { line ->
             val checked = line.checked()

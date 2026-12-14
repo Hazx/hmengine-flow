@@ -5,10 +5,41 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"net"
+	"strings"
 	"time"
 
 	"github.com/metacubex/mihomo/transport/anytls/util"
 )
+
+type hmflowHealthError struct {
+	stage string
+	cause error
+}
+
+func (e hmflowHealthError) Error() string { return e.cause.Error() }
+func (e hmflowHealthError) Unwrap() error { return e.cause }
+
+// HMFlowHealthCode returns a fixed code without exposing names, credentials or raw errors.
+func HMFlowHealthCode(err error) string {
+	var failure hmflowHealthError
+	if !errors.As(err, &failure) {
+		return "heartbeat"
+	}
+	switch failure.stage {
+	case "dial":
+		var dns *net.DNSError
+		if errors.As(err, &dns) || strings.HasPrefix(failure.cause.Error(), "dns resolve failed:") ||
+			strings.Contains(err.Error(), "couldn't find ip") {
+			return "dns"
+		}
+		return "dial"
+	case "tls":
+		return "tls"
+	default:
+		return "heartbeat"
+	}
+}
 
 // HMFlowHealth uses an isolated authenticated session and never opens a target stream.
 func (c *Client) HMFlowHealth(ctx context.Context) error {

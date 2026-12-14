@@ -14,6 +14,9 @@ class NativeCore(private val service: VpnService) {
     external fun reload(config: String): String
     fun value(response: String): Any? {
         val o = JSONObject(response)
+        if (!o.getBoolean("ok") && o.has("code")) {
+            throw ConnectionException(ConnectionFailure.fromCode(o.getString("code")))
+        }
         check(o.getBoolean("ok")) { o.optString("error", "核心操作失败") }
         return o.opt("value")
     }

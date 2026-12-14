@@ -4,7 +4,7 @@ HMengine-Flow 安卓客户端使用 Kotlin + Jetpack Compose 提供原生界面�
 
 [返回项目介绍](../README.md) · [服务端说明](../server-docker/README.md)
 
-项目版本：`1.0.0`。应用 ID：`net.hmacg.hmengine.flow`。
+项目版本：`1.0.1`。应用 ID：`net.hmacg.hmengine.flow`。
 
 # 支持平台
 
@@ -90,7 +90,7 @@ DNS 地址默认 `223.5.5.5`，支持“优先UDP+备用TCP”“优先TCP+备�
 
 可统一配置上游 HTTP CONNECT 代理，支持无认证和 Basic 认证，所有线路共用。仅能通过上游联网时，优先填写上游代理 IP，避免上游名称依赖本机引导 DNS。
 
-日志级别支持 `info`、`warn`、`error`，默认 `warn`。
+日志级别支持 `info`、`warn`、`error`，默认 `warn`。“设置 → 查看日志”可查看本次运行的连接诊断、测速及规则更新事件。长按文字可选择并复制，点击“清除日志”可清空。日志仅保存在内存中，最多 20 MB，超限时丢弃最早的记录，退出应用时清空。按 Home 键或熄屏时可保留日志。
 
 # 编译与打包
 
@@ -138,8 +138,8 @@ bash build.sh --variant release
 签名容器完成 16KB ZIP 对齐、签名校验、所有原生库的 ARM64 ABI、ELF 与 16KB LOAD 段对齐检查、核心库的 JNI 导出检查及应用 ID/版本/SDK 检查。产物位于 `output/`：
 
 ```text
-HMengine-Flow-1.0.0-android-arm64.apk
-HMengine-Flow-1.0.0-android-arm64.apk.sha256
+HMengine-Flow-1.0.1-android-arm64.apk
+HMengine-Flow-1.0.1-android-arm64.apk.sha256
 ```
 
 Debug 文件名增加 `-debug`，测试签名密钥保存在 `.cache/signing/debug.jks` 并复用。Debug 与 Release 使用相同应用 ID、不同签名，切换签名不能直接覆盖安装。正式更新使用同一签名密钥并递增版本代码。

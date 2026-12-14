@@ -101,7 +101,13 @@ internal fun RulesPage(c: AppConfig, frame: SavePageFrame, save: (AppConfig) -> 
 }
 
 @Composable
-internal fun SettingsPage(c: AppConfig, frame: SavePageFrame, save: (AppConfig) -> Unit, reportError: (String) -> Unit) {
+internal fun SettingsPage(
+    c: AppConfig,
+    frame: SavePageFrame,
+    save: (AppConfig) -> Unit,
+    reportError: (String) -> Unit,
+    showLogs: () -> Unit
+) {
     var draft by remember(c.copy(lastConnected = "", updatedAt = 0)) { mutableStateOf(c) }; var port by remember(c.copy(lastConnected = "", updatedAt = 0)) { mutableStateOf(c.upstreamPort.toString()) }
     frame({
         try {
@@ -123,6 +129,7 @@ internal fun SettingsPage(c: AppConfig, frame: SavePageFrame, save: (AppConfig) 
                 Field("上游代理密码", draft.upstreamPassword, { draft = draft.copy(upstreamPassword = it) }, password = true)
                 Text("所有线路共用。仅可通过上游联网时，优先填写上游代理 IP，避免依赖本机域名引导解析。", style = MaterialTheme.typography.bodySmall)
             }
+            OutlinedButton(onClick = showLogs, modifier = Modifier.padding(top = 12.dp)) { Text("查看日志") }
             Text("版本 ${BuildConfig.VERSION_NAME}", modifier = Modifier.padding(vertical = 12.dp))
         }
     }

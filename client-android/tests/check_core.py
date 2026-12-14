@@ -16,6 +16,8 @@ with tempfile.TemporaryDirectory(prefix='hmflow-android-core-') as directory:
     source = Path(directory) / 'source'
     shutil.copytree(args.source, source, ignore=shutil.ignore_patterns('.git'))
     subprocess.run(['python3', str(root / 'build/patch-core.py'), str(source)], check=True)
+    shutil.copy(root / 'tests/hmflow_health_test.go', source / 'transport/anytls/hmflow_health_test.go')
+    subprocess.run([args.go, 'test', '-run', '^TestHMFlowHealthCode$', './transport/anytls'], cwd=source, check=True)
     folder = source / 'listener/sing_tun'
     code = (folder / 'hmflow_fd_android.go').read_text().replace('//go:build android', '//go:build !android').replace('hmflowTunNew(', 'hmflowImportedTunNew(')
     (folder / 'hmflow_fd_validation.go').write_text(code)
