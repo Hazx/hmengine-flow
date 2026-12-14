@@ -1,0 +1,15 @@
+// 只记录构建阶段，不输出 Maven 请求、代理设置或 Gradle 命令行。
+def progress = { String stage ->
+    def stageFile = System.getenv('HMFLOW_GRADLE_STAGE_FILE')
+    if (stageFile) {
+        new File(stageFile).setText(stage, 'UTF-8')
+    }
+    println("[Gradle] ${stage}")
+}
+
+progress('已进入 Gradle 初始化')
+gradle.beforeSettings { progress('读取项目设置与插件仓库') }
+gradle.settingsEvaluated { progress('项目设置读取完成') }
+gradle.beforeProject { project -> progress("配置项目 ${project.path}（可能解析插件与依赖）") }
+gradle.projectsEvaluated { progress('项目配置完成，正在准备任务图与依赖') }
+gradle.taskGraph.whenReady { progress('任务图已就绪，开始运行单元测试、Lint 与 APK 打包任务') }

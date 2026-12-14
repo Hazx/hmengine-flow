@@ -1,15 +1,16 @@
 #!/bin/bash
 set -euo pipefail
 pwd_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-variant=debug make_threads=2 rebuild_base=false
+variant=debug make_threads=2 rebuild_base=false gradle_offline=false
 die() { echo "[ERROR] $*" >&2; exit 1; }
-usage() { echo '用法：bash build.sh [--variant debug|release] [--jobs 2] [--rebuild-base]'; }
+usage() { echo '用法：bash build.sh [--variant debug|release] [--jobs 2] [--gradle-offline] [--rebuild-base]'; }
 while (($#)); do
     case "$1" in
         --variant|--jobs)
             (($# >= 2)) || die "缺少 $1 参数值"
             case "$1" in --variant) variant=$2;; --jobs) make_threads=$2;; esac; shift 2;;
         --rebuild-base) rebuild_base=true; shift;;
+        --gradle-offline) gradle_offline=true; shift;;
         -h|--help) usage; exit 0;;
         *) usage; die "未知参数：$1";;
     esac
@@ -52,7 +53,8 @@ fi
 echo "[2/3] 交叉编译 Android ARM64，${variant}，并行度 ${make_threads}"
 package_image="hazx/hmengine-flow:android-package-${variant}"
 docker build --progress=plain --platform linux/amd64 "${proxy_args[@]}" --build-arg "BUILDER_IMAGE=$base_image" \
-    --build-arg "BUILD_VARIANT=$variant" --build-arg "BUILD_JOBS=$make_threads" -f "$pwd_dir/build/Dockerfile" -t "$package_image" "$pwd_dir"
+    --build-arg "BUILD_VARIANT=$variant" --build-arg "BUILD_JOBS=$make_threads" \
+    --build-arg "GRADLE_OFFLINE=$gradle_offline" -f "$pwd_dir/build/Dockerfile" -t "$package_image" "$pwd_dir"
 echo '[3/3] 在容器内签名、校验并导出 APK'
 mkdir -p "$pwd_dir/output" "$pwd_dir/.cache/signing"
 sign_args=()

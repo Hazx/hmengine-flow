@@ -77,6 +77,19 @@ elif args[0]=='run':
         self.assertEqual(self.run_entry().returncode, 0)
         self.assertTrue(all(c['proxy'] == '' for c in self.calls()))
 
+    def test_gradle_offline_only_changes_package_build_and_reuses_toolchain(self):
+        self.assertEqual(self.run_entry().returncode, 0)
+        result = self.run_entry('--gradle-offline')
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(len(self.base_builds()), 1)
+        self.assertEqual(len(set(self.base_names())), 1)
+        self.assertNotIn('GRADLE_OFFLINE', ' '.join(self.base_builds()[0]['args']))
+        packages = [c['args'] for c in self.calls()
+                    if c['args'][0] == 'build' and any(a.endswith('/build/Dockerfile') for a in c['args'])]
+        self.assertEqual(len(packages), 2)
+        self.assertIn('GRADLE_OFFLINE=false', packages[0])
+        self.assertIn('GRADLE_OFFLINE=true', packages[1])
+
     def test_release_secrets_only_mount_during_signing(self):
         self.assertNotEqual(self.run_entry('--variant', 'release').returncode, 0)
         for name in ['KEYSTORE', 'STORE_PASS_FILE', 'KEY_PASS_FILE']:

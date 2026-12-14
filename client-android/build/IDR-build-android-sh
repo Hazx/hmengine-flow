@@ -57,7 +57,7 @@ python3 build/icons.py
 download "下载并校验分流规则快照" 5m python3 -u build/rules.py
 unset GOOS GOARCH CGO_ENABLED CC CGO_LDFLAGS
 stage "运行 Gradle 测试、Lint 和 APK 打包"
-python3 build/gradle.py "${BUILD_VARIANT:-debug}" "${BUILD_JOBS:-2}"
+python3 build/gradle.py "${BUILD_VARIANT:-debug}" "${BUILD_JOBS:-2}" "${GRADLE_OFFLINE:-false}"
 stage "准备待签名 APK"
 suffix=; [[ ${BUILD_VARIANT:-debug} != release ]] || suffix=-unsigned
 cp "app/build/outputs/apk/${BUILD_VARIANT:-debug}/app-${BUILD_VARIANT:-debug}${suffix}.apk" /out/application.apk

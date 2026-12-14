@@ -41,7 +41,7 @@ class Artifacts(unittest.TestCase):
         previous = os.getcwd(); output = io.StringIO()
         try:
             os.chdir(directory)
-            with patch('sys.argv', ['gradle.py', variant, '2']), patch('subprocess.run', return_value=SimpleNamespace(returncode=status)), \
+            with patch('sys.argv', ['gradle.py', variant, '2', 'false']), patch('subprocess.run', return_value=SimpleNamespace(returncode=status)), \
                     patch.dict(os.environ, {'http_proxy': 'http://test-user:test-secret@127.0.0.1:8080'}), \
                     patch.object(sys, 'path', [str(ROOT / 'build')] + sys.path), contextlib.redirect_stdout(output):
                 try:
@@ -85,6 +85,38 @@ class Artifacts(unittest.TestCase):
             (folder / 'lint-results-debug.txt').write_text('old lint error', encoding='utf-8')
             output, status = self.invoke_gradle(directory, status=0)
             self.assertEqual(output, ''); self.assertEqual(status, 0)
+
+    def test_gradle_offline_adds_only_the_gradle_flag(self):
+        gradle = load('gradle')
+        with patch('subprocess.run', return_value=SimpleNamespace(returncode=0)) as run:
+            gradle.run_gradle('release', '2', offline=True)
+            gradle.run_gradle('release', '2', offline=False)
+        offline, online = [call.args[0] for call in run.call_args_list]
+        self.assertIn('--offline', offline)
+        self.assertEqual([arg for arg in offline if arg != '--offline'], online)
+        self.assertTrue(Path(online[online.index('--init-script') + 1]).is_file())
+        self.assertEqual(online[-3:], ['testDebugUnitTest', 'lintRelease', 'assembleRelease'])
+
+    @unittest.skipUnless(os.name == 'posix' and shutil.which('timeout'), '需要 GNU timeout')
+    def test_gradle_timeout_reports_last_stage_without_proxy_secrets(self):
+        gradle = load('gradle')
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / 'gradle'
+            binary.write_text(
+                '#!/bin/sh\nprintf "配置项目 :app" > "$HMFLOW_GRADLE_STAGE_FILE"\nexec sleep 10\n',
+                encoding='utf-8',
+            )
+            binary.chmod(0o755)
+            stderr = io.StringIO()
+            with patch.object(gradle, 'GRADLE_TIMEOUT', '0.2s'), contextlib.redirect_stderr(stderr), \
+                    patch.dict(os.environ, {'PATH': directory + os.pathsep + os.environ['PATH'],
+                                           'http_proxy': 'http://test-user:test-secret@127.0.0.1:8080'}):
+                with self.assertRaises(SystemExit) as result:
+                    gradle.run_gradle('release', '2', offline=False)
+            self.assertEqual(result.exception.code, 124)
+            self.assertIn('最后阶段：配置项目 :app', stderr.getvalue())
+            self.assertNotIn('test-secret', stderr.getvalue())
+            self.assertNotIn('test-user', stderr.getvalue())
 
     def test_rule_validation_rejects_html_empty_and_invalid_cidr(self):
         rules = load('rules')
