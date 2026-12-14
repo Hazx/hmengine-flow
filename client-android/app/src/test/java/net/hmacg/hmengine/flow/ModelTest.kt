@@ -1,0 +1,64 @@
+package net.hmacg.hmengine.flow
+
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class ModelTest {
+    private fun line() = Line(name = "运维链路A线", host = "example.com", password = "服务密码😀", trust = "system").checked()
+    @Test fun settingsRoundTrip() {
+        val l=line(); val c=AppConfig(lines=listOf(l),selected=l.id,lastConnected=l.id,appMode="include",packages=setOf("com.example.browser"))
+        assertEquals(c,AppConfig.parse(c.json()));assertEquals("warn",c.logLevel);assertEquals("udp-tcp",c.dnsMode)
+    }
+    @Test fun portsAndNamesAreValidated() {
+        for (port in listOf(0,65536,-1)) assertThrows(IllegalArgumentException::class.java) { line().copy(port=port).checked() }
+        assertEquals(65535,line().copy(port=65535).checked().port)
+        assertThrows(IllegalArgumentException::class.java) { line().copy(host="https://example.com").checked() }
+        assertThrows(IllegalArgumentException::class.java) { line().copy(password="").checked() }
+        assertEquals("example.com",line().copy(host="EXAMPLE.COM").checked().host)
+    }
+    @Test fun proxyConfigurationPreservesProtocolAndRuleOrder() {
+        val l=line();val c=AppConfig(lines=listOf(l),selected=l.id,domains=listOf("example.org","=exact.org"),ips=listOf("203.0.113.0/24"))
+        val o=JSONObject(CoreConfig.make(c,"/private"));val proxy=o.getJSONArray("proxies").getJSONObject(0)
+        assertEquals("http/1.1",proxy.getJSONArray("alpn").getString(0));assertTrue(proxy.getBoolean("udp"));assertFalse(proxy.getBoolean("skip-cert-verify"))
+        assertTrue(proxy.getBoolean("hmflow-min-tls"));assertFalse(o.has("external-controller"));assertFalse(o.has("mixed-port"))
+        assertEquals("warning",o.getString("log-level"))
+        val rules=o.getJSONArray("rules").let { a -> (0 until a.length()).map { a.getString(it) } }
+        assertTrue(rules.indexOf("DOMAIN-SUFFIX,example.org,DIRECT")<rules.indexOf("RULE-SET,cn-domain,DIRECT"))
+        assertEquals("MATCH,FLOW",rules.last());assertTrue(rules.contains("DOMAIN,exact.org,DIRECT"))
+        assertFalse(JSONObject(CoreConfig.make(c.copy(routingMode="global"),"/private")).getJSONObject("rule-providers").has("cn-ip"))
+    }
+    @Test fun dnsModesAndUpstreamKeepExpectedPaths() {
+        val l=line()
+        for (mode in listOf("udp-tcp","tcp-udp","udp","tcp")) {
+            val c=AppConfig(lines=listOf(l),selected=l.id,dns="2001:4860:4860::8888",dnsMode=mode,upstreamEnabled=true,upstreamHost="127.0.0.1")
+            val o=JSONObject(CoreConfig.make(c,"/private"));assertEquals("UPSTREAM",o.getJSONArray("proxies").getJSONObject(1).getString("dialer-proxy"))
+            val dns=o.getJSONObject("dns");assertTrue(dns.getJSONArray("nameserver").getString(0).endsWith("#FLOW&hmflow-dns=$mode"))
+            assertTrue(dns.getJSONArray("proxy-server-nameserver").getString(0).contains("#UPSTREAM&"))
+        }
+    }
+    @Test fun editingInactiveLinesDoesNotChangeRunningCoreConfiguration() {
+        val current=line();val c=AppConfig(lines=listOf(current),selected=current.id)
+        val extra=line().copy(name="另一条线路",password="another-password")
+        assertEquals(CoreConfig.make(c,"/private"),CoreConfig.make(c.copy(lines=c.lines+extra),"/private"))
+        assertEquals(CoreConfig.make(c,"/private"),CoreConfig.make(c.copy(lines=listOf(current.copy(name="新名称"))),"/private"))
+    }
+    @Test fun certificatesAndRangesRejectInvalidInput() {
+        val pem=javaClass.getResourceAsStream("/server.pem")!!.bufferedReader().use { it.readText() }
+        assertEquals(pem,Certificates.checked(pem))
+        assertEquals("certificate",line().copy(trust="certificate",certificate=pem).checked().trust)
+        assertThrows(Exception::class.java) { Certificates.checked("not a certificate") }
+        assertThrows(Exception::class.java) { Certificates.checked("-----BEGIN PRIVATE KEY-----") }
+        assertThrows(Exception::class.java) { line().copy(trust="pin",pin="bad").checked() }
+        assertEquals("192.0.2.3/32",ipRange("192.0.2.3"));assertEquals("2001:db8::/32",ipRange("2001:db8::/32"))
+        for (value in listOf("example.com/24","192.0.2.1/33","2001:db8::/129","999.0.0.1")) assertThrows(Exception::class.java) { ipRange(value) }
+    }
+    @Test fun applicationSelectionDoesNotBroadenEmptyWhitelist() {
+        val installed = setOf("com.example.browser", "com.example.mail", "net.hmacg.hmengine.flow")
+        assertThrows(IllegalArgumentException::class.java) { ApplicationRouting.selected("include", emptySet(), installed, "net.hmacg.hmengine.flow") }
+        assertThrows(IllegalArgumentException::class.java) { ApplicationRouting.selected("include", setOf("com.removed.app"), installed, "net.hmacg.hmengine.flow") }
+        assertEquals(setOf("com.example.browser"), ApplicationRouting.selected("include", setOf("com.example.browser", "net.hmacg.hmengine.flow"), installed, "net.hmacg.hmengine.flow"))
+        assertEquals(emptySet<String>(), ApplicationRouting.selected("all", setOf("com.example.mail"), installed, "net.hmacg.hmengine.flow"))
+        assertEquals(setOf("com.example.mail"), ApplicationRouting.selected("exclude", setOf("com.example.mail", "com.removed.app"), installed, "net.hmacg.hmengine.flow"))
+    }
+}

@@ -1,0 +1,36 @@
+#!/bin/bash
+set -euo pipefail
+cd /workspace
+[[ ${BUILD_VARIANT:-debug} =~ ^(debug|release)$ && ${BUILD_JOBS:-2} =~ ^[1-9][0-9]*$ ]] || exit 1
+readarray -t v < <(python3 - <<'PY'
+import json
+d=json.load(open('build/versions.json'))
+for key in ['mihomo','mihomoCommit','ndk','project']: print(d[key])
+PY
+)
+mkdir -p /build/mihomo /out app/src/main/jniLibs/arm64-v8a app/src/main/assets/rules
+cd /build/mihomo
+git init --quiet
+git remote add origin https://github.com/MetaCubeX/mihomo.git
+git fetch --depth 1 origin "refs/tags/v${v[0]}"
+git checkout --quiet --detach FETCH_HEAD
+[[ $(git rev-parse HEAD) == "${v[1]}" ]] || { echo '[ERROR] mihomo 提交与锁定值不一致'; exit 1; }
+python3 /workspace/build/patch-core.py /build/mihomo
+cp -r /workspace/core hmflow_android
+gofmt -w adapter/adapter.go adapter/outbound/anytls.go transport/vmess/ dns/ transport/anytls/ hub/route/proxies.go listener/sing_tun/server_android.go hmflow_android/*.go
+export CGO_ENABLED=1 GOOS=android GOARCH=arm64 GOTOOLCHAIN=local GOPROXY=https://proxy.golang.org,direct GOSUMDB=sum.golang.org
+export CC="$ANDROID_HOME/ndk/${v[2]}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang"
+export CGO_LDFLAGS='-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384'
+go mod download
+go mod verify
+go build -mod=readonly -p "${BUILD_JOBS:-2}" -trimpath -buildvcs=false -buildmode=c-shared \
+    -ldflags "-s -w -buildid= -X github.com/metacubex/mihomo/constant.Version=${v[0]}-hmflow-android" \
+    -o /workspace/app/src/main/jniLibs/arm64-v8a/libhmflow.so ./hmflow_android
+python3 /workspace/build/notices.py /build/mihomo /workspace/app/src/main/assets/THIRD-PARTY-NOTICES.txt
+cd /workspace
+python3 build/icons.py
+python3 build/rules.py
+unset GOOS GOARCH CGO_ENABLED CC CGO_LDFLAGS
+python3 build/gradle.py "${BUILD_VARIANT:-debug}" "${BUILD_JOBS:-2}"
+suffix=; [[ ${BUILD_VARIANT:-debug} != release ]] || suffix=-unsigned
+cp "app/build/outputs/apk/${BUILD_VARIANT:-debug}/app-${BUILD_VARIANT:-debug}${suffix}.apk" /out/application.apk

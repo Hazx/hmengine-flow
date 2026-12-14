@@ -1,0 +1,21 @@
+#!/bin/bash
+set -euo pipefail
+
+## 根据架构使用清华 ubuntu / ubuntu-ports 镜像。
+## 目标为指定的 resolute 基础镜像，不保留默认源或混入其他发行版源。
+. /etc/os-release
+[[ ${VERSION_CODENAME:-} == resolute ]] || { echo "[ERROR] 基础镜像发行版必须为 resolute。" >&2; exit 1; }
+case "$(dpkg --print-architecture)" in
+    amd64) apt_uri=http://mirrors.tuna.tsinghua.edu.cn/ubuntu/ ;;
+    arm64) apt_uri=http://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports/ ;;
+    *) echo "[ERROR] 不支持的 APT 架构。" >&2; exit 1 ;;
+esac
+rm -f /etc/apt/sources.list
+find /etc/apt/sources.list.d -maxdepth 1 -type f \( -name '*.list' -o -name '*.sources' \) -delete
+cat > /etc/apt/sources.list.d/ubuntu.sources <<EOF
+Types: deb
+URIs: ${apt_uri}
+Suites: resolute resolute-updates resolute-backports resolute-security
+Components: main restricted universe multiverse
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+EOF

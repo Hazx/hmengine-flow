@@ -1,0 +1,45 @@
+#!/bin/bash
+set -euo pipefail
+cd /workspace
+variant=${1:?}
+readarray -t v < <(python3 - <<'PY'
+import json
+d=json.load(open('build/versions.json'));print(d['buildTools']);print(d['project'])
+PY
+)
+tools="$ANDROID_HOME/build-tools/${v[0]}"
+temp=$(mktemp -d /tmp/flow-android-sign.XXXXXXXX)
+trap 'rm -rf -- "$temp"' EXIT
+if [[ $variant == debug ]]; then
+    if [[ ! -f /signing/debug.jks ]]; then
+        keytool -genkeypair -keystore /signing/debug.jks -storepass android -keypass android -alias androiddebugkey \
+            -keyalg RSA -keysize 3072 -validity 10000 -dname 'CN=Android Debug' >/dev/null 2>&1
+        chmod 600 /signing/debug.jks
+    fi
+    key=/signing/debug.jks alias=androiddebugkey
+    printf 'android\n' > "$temp/store.pass"; cp "$temp/store.pass" "$temp/key.pass"
+else
+    key=/signing/release.jks alias=${FLOW_SIGNING_ALIAS:?}
+    cp /signing/store.pass "$temp/store.pass"; cp /signing/key.pass "$temp/key.pass"
+fi
+"$tools/zipalign" -P 16 -f 4 /out/application.apk "$temp/aligned.apk"
+"$tools/apksigner" sign --ks "$key" --ks-key-alias "$alias" --ks-pass "file:$temp/store.pass" --key-pass "file:$temp/key.pass" --out "$temp/signed.apk" "$temp/aligned.apk"
+"$tools/apksigner" verify --verbose "$temp/signed.apk"
+"$tools/zipalign" -c -P 16 4 "$temp/signed.apk"
+python3 build/check_apk.py "$temp/signed.apk"
+python3 - "$temp/signed.apk" "$temp/libhmflow.so" <<'PY'
+import sys,zipfile
+with zipfile.ZipFile(sys.argv[1]) as archive:
+    open(sys.argv[2],'wb').write(archive.read('lib/arm64-v8a/libhmflow.so'))
+PY
+ndk=$(python3 -c 'import json;print(json.load(open("build/versions.json"))["ndk"])')
+"$ANDROID_HOME/ndk/$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" --dynamic --defined-only "$temp/libhmflow.so" > "$temp/symbols"
+for method in start stop cancel latency fetch reload; do
+    grep -Eq "[[:space:]]Java_net_hmacg_hmengine_flow_NativeCore_${method}$" "$temp/symbols" || { echo '[ERROR] JNI 导出缺失'; exit 1; }
+done
+"$tools/aapt2" dump badging "$temp/signed.apk" > "$temp/badging"
+python3 build/check_apk_metadata.py build/versions.json "$temp/badging"
+name="HMengine-Flow-${v[1]}-android-arm64.apk"
+[[ $variant != debug ]] || name="HMengine-Flow-${v[1]}-android-arm64-debug.apk"
+cp "$temp/signed.apk" "/export/$name"
+(cd /export; sha256sum "$name" > "$name.sha256")

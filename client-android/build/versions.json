@@ -1,0 +1,31 @@
+{
+  "go": "1.27.4",
+  "goSha256": {
+    "amd64": "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840",
+    "arm64": "3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92"
+  },
+  "mihomo": "1.19.34",
+  "mihomoCommit": "0455d0d28c4526937380505153e65a843d8612e8",
+  "rules": {
+    "cn-domain": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/cn.list",
+    "cn-ip": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geoip/cn.list"
+  },
+  "project": "1.0.0",
+  "versionCode": 1,
+  "applicationId": "net.hmacg.hmengine.flow",
+  "minSdk": 35,
+  "compileSdk": 36,
+  "targetSdk": 36,
+  "buildTools": "36.0.0",
+  "ndk": "30.0.16248370",
+  "jdk": 21,
+  "agp": "8.10.1",
+  "kotlin": "2.1.21",
+  "composeBom": "2025.05.01",
+  "gradle": "8.11.1",
+  "gradleSha256": "f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6",
+  "commandLineTools": "13114758",
+  "commandLineToolsSha1": "5fdcc763663eefb86a5b8879697aa6088b041e70",
+  "platformTools": "37.0.3",
+  "platformToolsSha1": "e1579b288a7ae4e9bc28dedec6a154d78b3c04ed"
+}

@@ -1,0 +1,13 @@
+/.gradle/
+/.cache/
+/build-output/
+/output/
+/local.properties
+/app/build/
+/app/src/main/jniLibs/
+/app/src/main/assets/
+/app/src/main/res/mipmap-*/
+*.jks
+*.keystore
+__pycache__/
+/app/src/main/res/drawable/icon_foreground.png

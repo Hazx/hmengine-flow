@@ -1,0 +1,12 @@
+.git
+.gradle
+.cache
+output
+build-output
+app/build
+app/src/main/jniLibs
+app/src/main/assets
+local.properties
+**/__pycache__
+**/*.jks
+**/*.keystore
