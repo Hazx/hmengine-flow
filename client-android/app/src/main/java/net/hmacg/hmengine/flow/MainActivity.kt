@@ -31,9 +31,12 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+internal typealias SavePageFrame = @Composable (save: () -> Unit, content: @Composable () -> Unit) -> Unit
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -89,52 +92,63 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(session.message) { if (session.message.isNotEmpty()) { val message = session.message; snackbar.showSnackbar(message); if (Session.state.value.message == message) Session.state.value = Session.state.value.copy(message = "") } }
         LaunchedEffect(Unit) { repo.loadError?.let { snackbar.showSnackbar(it) } }
         val names = listOf("线路", "分应用代理", "分流规则", "设置")
-        Scaffold(topBar = { TopAppBar(title = { Text("HMengine-Flow") }) },
-            snackbarHost = { SnackbarHost(snackbar) },
-            bottomBar = { NavigationBar { names.forEachIndexed { index, title ->
-                NavigationBarItem(selected = tab == index, onClick = { tab = index }, label = { Text(title) },
-                    icon = { Icon(listOf(Icons.Default.Route, Icons.Default.Apps, Icons.AutoMirrored.Filled.AltRoute, Icons.Default.Settings)[index], title) })
-            } } },
-            floatingActionButton = {
-                if (tab == 0 && !editor) ExtendedFloatingActionButton(
-                    onClick = { if (session.phase in listOf("on", "connecting")) send("disconnect") else if (session.phase == "off") connect() },
-                    expanded = true,
-                    icon = { Icon(Icons.Default.PowerSettingsNew, null) },
-                    text = { Text(when (session.phase) { "on" -> "断开"; "connecting" -> "取消连接"; "stopping" -> "正在断开"; else -> "连接" }) })
+        @Composable
+        fun PageFrame(onSave: (() -> Unit)? = null, content: @Composable () -> Unit) {
+            Scaffold(topBar = {
+                TopAppBar(title = { Text("HMengine-Flow") }, actions = {
+                    if (onSave != null) TextButton(onClick = onSave, enabled = !saving) { Text("保存") }
+                })
+            },
+                snackbarHost = { SnackbarHost(snackbar) },
+                bottomBar = { NavigationBar { names.forEachIndexed { index, title ->
+                    NavigationBarItem(selected = tab == index, onClick = { tab = index }, label = { Text(title) },
+                        icon = { Icon(listOf(Icons.Default.Route, Icons.Default.Apps, Icons.AutoMirrored.Filled.AltRoute, Icons.Default.Settings)[index], title) })
+                } } },
+                floatingActionButton = {
+                    if (tab == 0 && !editor) ExtendedFloatingActionButton(
+                        onClick = { if (session.phase in listOf("on", "connecting")) send("disconnect") else if (session.phase == "off") connect() },
+                        expanded = true,
+                        icon = { Icon(Icons.Default.PowerSettingsNew, null) },
+                        text = { Text(when (session.phase) { "on" -> "断开"; "connecting" -> "取消连接"; "stopping" -> "正在断开"; else -> "连接" }) })
+                }
+            ) { padding ->
+                Box(Modifier.padding(padding).fillMaxSize()) { content() }
             }
-        ) { padding ->
-            Box(Modifier.padding(padding).fillMaxSize()) {
-                when (tab) {
-                    0 -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 104.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        item { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("我的线路", style = MaterialTheme.typography.titleLarge)
-                            TextButton(onClick = { editing = null; editor = true }, enabled = session.phase !in listOf("connecting", "stopping")) { Text("添加线路") }
+        }
+        val saveFrame: SavePageFrame = { onSave, content -> PageFrame(onSave, content) }
+        when (tab) {
+            0 -> PageFrame {
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 104.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    item { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("我的线路", style = MaterialTheme.typography.titleLarge)
+                        TextButton(onClick = { editing = null; editor = true }, enabled = session.phase !in listOf("connecting", "stopping")) { Text("添加线路") }
+                    } }
+                    if (c.lines.isEmpty()) item { Text("添加服务端地址、服务密码和证书，即可连接。", Modifier.padding(vertical = 24.dp)) }
+                    items(c.lines, key = { it.id }) { line ->
+                        Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(selected = c.selected == line.id, onClick = { if (session.phase !in listOf("connecting", "stopping")) save(c.copy(selected = line.id)) })
+                                Column(Modifier.weight(1f).clickable { if (session.phase !in listOf("connecting", "stopping")) save(c.copy(selected = line.id)) }) {
+                                    Text(line.name, style = MaterialTheme.typography.titleMedium)
+                                }
+                                IconButton(onClick = { editing = line; editor = true }, enabled = session.phase !in listOf("connecting", "stopping")) { Icon(Icons.Default.Edit, "编辑线路") }
+                                IconButton(onClick = {
+                                    val rest = c.lines.filter { it.id != line.id }; save(c.copy(lines = rest, selected = if (c.selected == line.id) rest.firstOrNull()?.id.orEmpty() else c.selected))
+                                }, enabled = session.phase == "off" || session.lineId != line.id) { Icon(Icons.Default.DeleteOutline, "删除线路") }
+                            }
+                            if (session.phase == "on" && session.lineId == line.id) Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(session.latency?.let { "$it ms" } ?: "已连接", Modifier.weight(1f))
+                                TextButton(onClick = { send("latency") }, enabled = !session.busy) { Text(if (session.busy) "正在测试…" else "测试延迟") }
+                            }
                         } }
-                        if (c.lines.isEmpty()) item { Text("添加服务端地址、服务密码和证书，即可连接。", Modifier.padding(vertical = 24.dp)) }
-                        items(c.lines, key = { it.id }) { line ->
-                            Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    RadioButton(selected = c.selected == line.id, onClick = { if (session.phase !in listOf("connecting", "stopping")) save(c.copy(selected = line.id)) })
-                                    Column(Modifier.weight(1f).clickable { if (session.phase !in listOf("connecting", "stopping")) save(c.copy(selected = line.id)) }) {
-                                        Text(line.name, style = MaterialTheme.typography.titleMedium); Text("${line.host}:${line.port}", style = MaterialTheme.typography.bodySmall)
-                                    }
-                                    IconButton(onClick = { editing = line; editor = true }, enabled = session.phase !in listOf("connecting", "stopping")) { Icon(Icons.Default.Edit, "编辑线路") }
-                                    IconButton(onClick = {
-                                        val rest = c.lines.filter { it.id != line.id }; save(c.copy(lines = rest, selected = if (c.selected == line.id) rest.firstOrNull()?.id.orEmpty() else c.selected))
-                                    }, enabled = session.phase == "off" || session.lineId != line.id) { Icon(Icons.Default.DeleteOutline, "删除线路") }
-                                }
-                                if (session.phase == "on" && session.lineId == line.id) Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(session.latency?.let { "$it ms" } ?: "已连接", Modifier.weight(1f))
-                                    TextButton(onClick = { send("latency") }, enabled = !session.busy) { Text(if (session.busy) "正在测试…" else "测试延迟") }
-                                }
-                            } }
-                        }
                     }
-                    1 -> AppsPage(c) { save(it) }
-                    2 -> RulesPage(c, { save(it) }, { if (session.phase == "on") send("rules") else tell("请先连接线路再更新规则") })
-                    3 -> SettingsPage(c) { save(it) }
                 }
             }
+            1 -> AppsPage(c, saveFrame) { save(it) }
+            2 -> RulesPage(c, saveFrame, { save(it) }, ::tell, {
+                if (session.phase == "on") send("rules") else tell("请先连接线路再更新规则")
+            })
+            3 -> SettingsPage(c, saveFrame, { save(it) }, ::tell)
         }
         if (editor) LineEditor(editing, { editor = false }, { line ->
             val checked = line.checked()
@@ -142,28 +156,69 @@ class MainActivity : ComponentActivity() {
             save(c.copy(lines = lines, selected = c.selected.ifEmpty { checked.id })) { editor = false }
         })
     }
-    @Composable private fun AppsPage(c: AppConfig, save: (AppConfig) -> Unit) {
+    @Composable private fun AppsPage(c: AppConfig, frame: SavePageFrame, save: (AppConfig) -> Unit) {
         var query by remember { mutableStateOf("") }; var system by remember { mutableStateOf(false) }
         data class App(val id: String, val title: String, val system: Boolean, val icon: androidx.compose.ui.graphics.ImageBitmap)
-        var apps by remember { mutableStateOf<List<App>>(emptyList()) }
+        var apps by remember { mutableStateOf<List<App>?>(null) }
+        var loadFailed by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) {
-            apps = withContext(Dispatchers.IO) {
-                packageManager.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0)).filter { it.packageName != packageName }
-                    .mapNotNull { runCatching { App(it.packageName, packageManager.getApplicationLabel(it).toString(), it.flags and ApplicationInfo.FLAG_SYSTEM != 0, packageManager.getApplicationIcon(it).toBitmap(48, 48).asImageBitmap()) }.getOrNull() }
-                    .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
+            try {
+                apps = withContext(Dispatchers.IO) {
+                    packageManager.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0))
+                        .filter { it.packageName != packageName }
+                        .mapNotNull { info ->
+                            runCatching {
+                                App(
+                                    info.packageName,
+                                    packageManager.getApplicationLabel(info).toString(),
+                                    info.flags and ApplicationInfo.FLAG_SYSTEM != 0,
+                                    packageManager.getApplicationIcon(info).toBitmap(48, 48).asImageBitmap()
+                                )
+                            }.getOrNull()
+                        }
+                        .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                loadFailed = true
             }
         }
         var mode by remember(c.appMode) { mutableStateOf(c.appMode) }
         var selected by remember(c.packages) { mutableStateOf(c.packages) }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
-            item { Choice("分应用模式", mode, listOf("all" to "全部应用", "include" to "仅代理所选应用", "exclude" to "绕过所选应用")) { mode = it } }
-            item { Text("未进入 VPN 的应用直接使用系统网络；进入 VPN 后仍按分流规则处理。", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 10.dp)) }
-            item { Field("搜索应用名称或包名", query, { query = it }); Toggle("显示系统应用", system) { system = it }; Text("已选择 ${selected.size} 个应用"); Button(onClick = { save(c.copy(appMode = mode, packages = selected)) }, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) { Text("保存分应用设置") } }
-            items(apps.filter { (system || !it.system) && (it.title.contains(query, true) || it.id.contains(query, true)) }, key = { it.id }) { app ->
-                Row(Modifier.fillMaxWidth().clickable(enabled = mode != "all") { selected = if (app.id in selected) selected - app.id else selected + app.id }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = app.id in selected, enabled = mode != "all", onCheckedChange = { checked -> selected = if (checked) selected + app.id else selected - app.id })
-                    Image(app.icon, contentDescription = null, modifier = Modifier.size(36.dp).padding(end = 8.dp))
-                    Column { Text(app.title); Text(app.id, style = MaterialTheme.typography.bodySmall) }
+        val orderedApps = remember(apps, c.packages) {
+            // 草稿勾选不改变位置，保存后再按新名单排序。
+            apps.orEmpty().sortedBy { it.id !in c.packages }
+        }
+        val visibleApps = remember(orderedApps, system, query) {
+            orderedApps.filter { (system || !it.system) && (it.title.contains(query, true) || it.id.contains(query, true)) }
+        }
+        frame({ save(c.copy(appMode = mode, packages = selected)) }) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
+                item { Choice("分应用模式", mode, listOf("all" to "全部应用", "include" to "仅代理所选应用", "exclude" to "绕过所选应用")) { mode = it } }
+                item { Text("未进入 VPN 的应用直接使用系统网络；进入 VPN 后仍按分流规则处理。", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 10.dp)) }
+                item { Field("搜索应用名称或包名", query, { query = it }); Toggle("显示系统应用", system) { system = it }; Text("已选择 ${selected.size} 个应用") }
+                when {
+                    loadFailed -> item {
+                        Text("无法加载应用列表，请重新进入此页面。", color = MaterialTheme.colorScheme.error)
+                    }
+                    apps == null -> item {
+                        Column(
+                            Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CircularProgressIndicator()
+                            Text("正在加载应用列表…", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+                items(visibleApps, key = { it.id }) { app ->
+                    Row(Modifier.fillMaxWidth().clickable(enabled = mode != "all") { selected = if (app.id in selected) selected - app.id else selected + app.id }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = app.id in selected, enabled = mode != "all", onCheckedChange = { checked -> selected = if (checked) selected + app.id else selected - app.id })
+                        Image(app.icon, contentDescription = null, modifier = Modifier.size(36.dp).padding(end = 8.dp))
+                        Column { Text(app.title); Text(app.id, style = MaterialTheme.typography.bodySmall) }
+                    }
                 }
             }
         }
