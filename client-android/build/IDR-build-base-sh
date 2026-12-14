@@ -21,7 +21,7 @@ PY
 temp=$(mktemp -d /tmp/flow-android-tools.XXXXXXXX)
 trap 'rm -rf -- "$temp"' EXIT
 fetch() { curl -fsSL --retry 3 --connect-timeout 15 --max-time 1200 "$1" -o "$2"; }
-fetch "https://go.dev/dl/go${v[0]}.linux-amd64.tar.gz" "$temp/go.tar.gz"
+fetch "https://mirror.nju.edu.cn/golang/go${v[0]}.linux-amd64.tar.gz" "$temp/go.tar.gz"
 printf '%s  %s\n' "${v[8]}" "$temp/go.tar.gz" | sha256sum -c --status
 tar -xzf "$temp/go.tar.gz" --no-same-owner -C /usr/local
 fetch "https://services.gradle.org/distributions/gradle-${v[1]}-bin.zip" "$temp/gradle.zip"

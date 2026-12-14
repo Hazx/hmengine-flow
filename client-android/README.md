@@ -108,7 +108,7 @@ bash build.sh --variant debug
 
 ## 构建环境复用
 
-工具链镜像首次生成后保留，每次构建先检查本地是否存在相同配方的镜像。JDK、Go、Gradle、SDK/NDK 及固定版本的 `platform-tools` 安装在工具链镜像中，后续复用时跳过安装。Platform Tools 归档版本及校验值来自 [Android SDK 官方仓库元数据](https://dl.google.com/android/repository/repository2-1.xml)，下载后校验归档和安装版本。
+工具链镜像首次生成后保留，每次构建先检查本地是否存在相同配方的镜像。JDK、Go、Gradle、SDK/NDK 及固定版本的 `platform-tools` 安装在工具链镜像中，后续复用时跳过安装。Go 工具链安装包从[南京大学开源镜像站](https://mirror.nju.edu.cn/golang/)下载，并按锁定的 Go 官方 SHA-256 校验。Platform Tools 归档版本及校验值来自 [Android SDK 官方仓库元数据](https://dl.google.com/android/repository/repository2-1.xml)，下载后校验归档和安装版本。
 
 工具版本、下载校验值、工具安装脚本、SDK 代理适配或基础镜像配方改变时生成新的工具链镜像；项目版本、核心版本、应用界面、README 或 Gradle 日志脚本的修改不会触发工具链重建。Debug 与 Release 共用同一套工具链。使用 `--rebuild-base` 强制重建，旧镜像保留，可通过 Docker 手动删除。
 
