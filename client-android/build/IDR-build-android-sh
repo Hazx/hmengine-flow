@@ -1,5 +1,24 @@
 #!/bin/bash
 set -euo pipefail
+
+stage() { printf '[安卓打包] %s\n' "$1"; }
+
+download() {
+    local label=$1 limit=$2 status
+    shift 2
+    stage "$label（最长 $limit）"
+    if timeout --kill-after=15s "$limit" "$@"; then
+        return 0
+    else
+        status=$?
+    fi
+    case "$status" in
+        124) printf '[ERROR] %s超时（%s），请检查构建节点的网络和代理配置。\n' "$label" "$limit" >&2 ;;
+        *) printf '[ERROR] %s失败（退出码 %s）。\n' "$label" "$status" >&2 ;;
+    esac
+    return "$status"
+}
+
 cd /workspace
 [[ ${BUILD_VARIANT:-debug} =~ ^(debug|release)$ && ${BUILD_JOBS:-2} =~ ^[1-9][0-9]*$ ]] || exit 1
 readarray -t v < <(python3 - <<'PY'
@@ -12,25 +31,33 @@ mkdir -p /build/mihomo /out app/src/main/jniLibs/arm64-v8a app/src/main/assets/r
 cd /build/mihomo
 git init --quiet
 git remote add origin https://github.com/MetaCubeX/mihomo.git
-git fetch --depth 1 origin "refs/tags/v${v[0]}"
+download "拉取 mihomo v${v[0]} 源码" 5m git fetch --depth 1 origin "refs/tags/v${v[0]}"
+stage "检出锁定提交并检查版本"
 git checkout --quiet --detach FETCH_HEAD
 [[ $(git rev-parse HEAD) == "${v[1]}" ]] || { echo '[ERROR] mihomo 提交与锁定值不一致'; exit 1; }
+stage "应用核心补丁并格式化源码"
 python3 /workspace/build/patch-core.py /build/mihomo
 cp -r /workspace/core hmflow_android
 gofmt -w adapter/adapter.go adapter/outbound/anytls.go transport/vmess/ dns/ transport/anytls/ hub/route/proxies.go listener/sing_tun/server_android.go hmflow_android/*.go
 export CGO_ENABLED=1 GOOS=android GOARCH=arm64 GOTOOLCHAIN=local GOPROXY=https://proxy.golang.org,direct GOSUMDB=sum.golang.org
 export CC="$ANDROID_HOME/ndk/${v[2]}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang"
 export CGO_LDFLAGS='-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384'
-go mod download
+download "下载 Go 模块" 15m go mod download
+stage "校验 Go 模块缓存"
 go mod verify
+stage "编译 Android ARM64 原生核心"
 go build -mod=readonly -p "${BUILD_JOBS:-2}" -trimpath -buildvcs=false -buildmode=c-shared \
     -ldflags "-s -w -buildid= -X github.com/metacubex/mihomo/constant.Version=${v[0]}-hmflow-android" \
     -o /workspace/app/src/main/jniLibs/arm64-v8a/libhmflow.so ./hmflow_android
+stage "收集许可证和依赖来源"
 python3 /workspace/build/notices.py /build/mihomo /workspace/app/src/main/assets/THIRD-PARTY-NOTICES.txt
 cd /workspace
+stage "生成应用图标"
 python3 build/icons.py
-python3 build/rules.py
+download "下载并校验分流规则快照" 5m python3 -u build/rules.py
 unset GOOS GOARCH CGO_ENABLED CC CGO_LDFLAGS
+stage "运行 Gradle 测试、Lint 和 APK 打包"
 python3 build/gradle.py "${BUILD_VARIANT:-debug}" "${BUILD_JOBS:-2}"
+stage "准备待签名 APK"
 suffix=; [[ ${BUILD_VARIANT:-debug} != release ]] || suffix=-unsigned
 cp "app/build/outputs/apk/${BUILD_VARIANT:-debug}/app-${BUILD_VARIANT:-debug}${suffix}.apk" /out/application.apk

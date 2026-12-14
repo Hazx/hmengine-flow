@@ -25,6 +25,7 @@ if __name__ == '__main__':
     target = root / 'app/src/main/assets/rules'
     target.mkdir(parents=True, exist_ok=True)
     for name, url in sources.items():
+        print(f'下载规则：{name}', flush=True)
         with urllib.request.urlopen(url, timeout=90) as response:
             data = response.read(16 * 1024 * 1024 + 1)
         (target / (name + '.list')).write_bytes(validate(name, data))
