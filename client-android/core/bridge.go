@@ -76,7 +76,7 @@ func HMStart(config *C.char, home *C.char, selected *C.char, fd C.int, token C.l
 	engine.token = int64(token)
 	M.SetHomeDir(C.GoString(home))
 	dialer.DefaultSocketHook = protect
-	cfg, err := executor.ParseWithBytes([]byte(C.GoString(config)))
+	cfg, err := parseAndroidConfig([]byte(C.GoString(config)))
 	if err != nil {
 		return startFailure("core-config")
 	}
@@ -225,7 +225,7 @@ func HMReload(config *C.char) *C.char {
 	if engine.cancel == nil {
 		return answer(nil, errors.New("not running"))
 	}
-	cfg, err := executor.ParseWithBytes([]byte(C.GoString(config)))
+	cfg, err := parseAndroidConfig([]byte(C.GoString(config)))
 	if err == nil {
 		executor.ApplyConfig(cfg, true)
 	}

@@ -4,7 +4,7 @@ HMengine-Flow 安卓客户端使用 Kotlin + Jetpack Compose 提供原生界面�
 
 [返回项目介绍](../README.md) · [服务端说明](../server-docker/README.md)
 
-项目版本：`1.0.2`。应用 ID：`net.hmacg.hmengine.flow`。
+项目版本：`1.0.3`。应用 ID：`net.hmacg.hmengine.flow`。
 
 # 支持平台
 
@@ -154,8 +154,8 @@ bash build.sh --variant release
 签名容器完成 16KB ZIP 对齐、签名校验、所有原生库的 ARM64 ABI、ELF 与 16KB LOAD 段对齐检查、核心库的 JNI 导出检查及应用 ID/版本/SDK 检查。产物位于 `output/`：
 
 ```text
-HMengine-Flow-1.0.2-android-arm64.apk
-HMengine-Flow-1.0.2-android-arm64.apk.sha256
+HMengine-Flow-1.0.3-android-arm64.apk
+HMengine-Flow-1.0.3-android-arm64.apk.sha256
 ```
 
 Debug 文件名增加 `-debug`，测试签名密钥保存在 `.cache/signing/debug.jks` 并复用。Debug 与 Release 使用相同应用 ID、不同签名，切换签名不能直接覆盖安装。正式更新使用同一签名密钥并递增版本代码。
