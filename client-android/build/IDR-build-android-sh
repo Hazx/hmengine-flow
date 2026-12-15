@@ -46,7 +46,7 @@ download "下载 Go 模块" 15m go mod download
 stage "校验 Go 模块缓存"
 go mod verify
 stage "编译 Android ARM64 原生核心"
-go build -mod=readonly -p "${BUILD_JOBS:-2}" -trimpath -buildvcs=false -buildmode=c-shared \
+go build -mod=readonly -tags with_gvisor -p "${BUILD_JOBS:-2}" -trimpath -buildvcs=false -buildmode=c-shared \
     -ldflags "-s -w -buildid= -X github.com/metacubex/mihomo/constant.Version=${v[0]}-hmflow-android" \
     -o /workspace/app/src/main/jniLibs/arm64-v8a/libhmflow.so ./hmflow_android
 stage "收集许可证和依赖来源"

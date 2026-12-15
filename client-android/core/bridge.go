@@ -32,7 +32,7 @@ import (
 
 var engine struct {
 	sync.Mutex
-	tun      io.Closer
+	tun      *sing_tun.Listener
 	selected string
 	ctx      context.Context
 	cancel   context.CancelFunc
@@ -63,6 +63,16 @@ func protect(_ string, _ string, conn syscall.RawConn) error {
 	if !success {
 		return errors.New("socket protection failed")
 	}
+	return nil
+}
+
+// openTUN retains the listener only after successful initialization.
+func openTUN(options LC.Tun) error {
+	listener, err := sing_tun.New(options, tunnel.Tunnel)
+	if err != nil {
+		return err
+	}
+	engine.tun = listener
 	return nil
 }
 
@@ -106,8 +116,7 @@ func HMStart(config *C.char, home *C.char, selected *C.char, fd C.int, token C.l
 		Inet4Address: []netip.Prefix{netip.MustParsePrefix("172.19.0.1/30")},
 		Inet6Address: []netip.Prefix{netip.MustParsePrefix("fdfe:dcba:9876::1/126")},
 		DNSHijack:    []string{"0.0.0.0:53", "[::]:53"}}
-	engine.tun, err = sing_tun.New(options, tunnel.Tunnel)
-	if err != nil {
+	if err := openTUN(options); err != nil {
 		cleanup()
 		return startFailure("tun")
 	}

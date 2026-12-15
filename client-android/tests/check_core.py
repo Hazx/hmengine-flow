@@ -48,6 +48,7 @@ func TestHMFlowImportedFD(t *testing.T) {
         shutil.copy(args.jni_header, headers / 'jni.h')
         shutil.copytree(root / 'core', source / 'hmflow_android')
         shutil.copy(root / 'tests/hmflow_android_json_test.go', source / 'hmflow_android/config_test.go')
+        shutil.copy(root / 'tests/hmflow_tun_start_test.go', source / 'hmflow_android/tun_start_test.go')
         env = dict(os.environ)
         env['CGO_CFLAGS'] = '-I' + str(headers)
-        subprocess.run([args.go, 'test', './hmflow_android'], cwd=source, env=env, check=True)
+        subprocess.run([args.go, 'test', '-tags', 'with_gvisor', './hmflow_android'], cwd=source, env=env, check=True)

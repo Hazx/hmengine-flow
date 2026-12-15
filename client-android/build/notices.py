@@ -8,7 +8,7 @@ source, destination = map(Path, sys.argv[1:])
 root = Path(__file__).resolve().parents[1]
 versions = json.loads((root / 'build/versions.json').read_text())
 destination.parent.mkdir(parents=True, exist_ok=True)
-modules = subprocess.check_output(['go', 'list', '-deps', '-f', '{{with .Module}}{{.Path}}|{{.Version}}|{{.Dir}}{{end}}', './hmflow_android'], cwd=source, text=True)
+modules = subprocess.check_output(['go', 'list', '-tags', 'with_gvisor', '-deps', '-f', '{{with .Module}}{{.Path}}|{{.Version}}|{{.Dir}}{{end}}', './hmflow_android'], cwd=source, text=True)
 entries = {'Android-Kotlin-Coroutines.APACHE-2.0': (root / 'build/licenses/APACHE-2.0.txt').read_bytes(), 'mihomo.LICENSE': (source / 'LICENSE').read_bytes(), 'HMengine-Flow.LICENSE': (root / 'LICENSE').read_bytes()}
 for row in set(modules.splitlines()):
     if not row:
