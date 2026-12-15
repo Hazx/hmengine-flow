@@ -4,7 +4,7 @@ HMengine-Flow 安卓客户端使用 Kotlin + Jetpack Compose 提供原生界面�
 
 [返回项目介绍](../README.md) · [服务端说明](../server-docker/README.md)
 
-项目版本：`1.0.4`。应用 ID：`net.hmacg.hmengine.flow`。
+项目版本：`1.0.5`。应用 ID：`net.hmacg.hmengine.flow`。
 
 # 支持平台
 
@@ -59,6 +59,8 @@ Android 每个用户或工作资料同一时间只能使用一个代理。应用
 连接成功后，当前线路卡片显示“测试延迟”。只测试当前线路，不进行批量测试。
 
 测速通过 AnyTLS 隧道访问服务端保留端点 `http://latency.hmengine-flow.invalid/ping`，先预热再执行正式请求，仅显示正式请求发送至收到响应头的耗时。两阶段共用 8 秒超时并校验响应标记，不访问第三方测速网站，不重启代理或更新节点健康历史。失败显示错误，不回退使用第三方地址或预热值。
+
+日志级别设为 `info` 后，成功的测速会记录预热、正式子流建立、请求写入、等待响应头的耗时，以及正式子流的 AnyTLS 会话是否复用、外层连接使用 IPv4 还是 IPv6。测速日志不包含服务端地址或认证信息。
 
 服务端需要启用 `FLOW_LATENCY_ENABLED`，无需开放额外端口。客户端与服务端使用 TCP + TLS / AnyTLS，代理 UDP 通过 UoT v2 传输。
 
@@ -154,8 +156,8 @@ bash build.sh --variant release
 签名容器完成 16KB ZIP 对齐、签名校验、所有原生库的 ARM64 ABI、ELF 与 16KB LOAD 段对齐检查、核心库的 JNI 导出检查及应用 ID/版本/SDK 检查。产物位于 `output/`：
 
 ```text
-HMengine-Flow-1.0.4-android-arm64.apk
-HMengine-Flow-1.0.4-android-arm64.apk.sha256
+HMengine-Flow-1.0.5-android-arm64.apk
+HMengine-Flow-1.0.5-android-arm64.apk.sha256
 ```
 
 Debug 文件名增加 `-debug`，测试签名密钥保存在 `.cache/signing/debug.jks` 并复用。Debug 与 Release 使用相同应用 ID、不同签名，切换签名不能直接覆盖安装。正式更新使用同一签名密钥并递增版本代码。

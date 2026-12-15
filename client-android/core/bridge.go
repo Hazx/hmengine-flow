@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/metacubex/mihomo/adapter"
 	"github.com/metacubex/mihomo/adapter/outbound"
 	"github.com/metacubex/mihomo/component/dialer"
 	M "github.com/metacubex/mihomo/constant"
@@ -168,13 +169,24 @@ func current() (context.Context, M.Proxy, error) {
 }
 
 //export HMLatency
-func HMLatency() *C.char {
+func HMLatency(diagnostics C.int) *C.char {
 	ctx, proxy, err := current()
 	if err != nil {
 		return answer(nil, err)
 	}
+	var timing *adapter.HMFlowLatencyTiming
+	if diagnostics != 0 {
+		timing = &adapter.HMFlowLatencyTiming{}
+		ctx = adapter.WithHMFlowLatencyTiming(ctx, timing)
+	}
 	ms, err := proxy.URLTest(ctx, "http://latency.hmengine-flow.invalid/ping", nil)
-	return answer(int(ms), err)
+	if err != nil {
+		return answer(nil, err)
+	}
+	return answer(struct {
+		Delay  uint16                       `json:"delay"`
+		Timing *adapter.HMFlowLatencyTiming `json:"timing,omitempty"`
+	}{Delay: ms, Timing: timing}, nil)
 }
 
 //export HMFetch

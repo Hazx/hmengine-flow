@@ -34,57 +34,24 @@ replace('adapter/adapter.go', 'defaultHistoriesNum = 10', '''defaultHistoriesNum
     hmflowLatencyURL = "http://latency.hmengine-flow.invalid/ping"''')
 replace('adapter/adapter.go', 'func (p *Proxy) URLTest(ctx context.Context, url string, expectedStatus utils.IntRanges[uint16]) (t uint16, err error) {', '''func (p *Proxy) URLTest(ctx context.Context, url string, expectedStatus utils.IntRanges[uint16]) (t uint16, err error) {
     if url == hmflowLatencyURL { return p.hmflowLatency(ctx) }''')
-replace('adapter/adapter.go', '// URLTest get the delay for the specified URL', '''// hmflowLatency discards warm-up timing and measures a fresh authenticated substream.
-func (p *Proxy) hmflowLatency(ctx context.Context) (uint16, error) {
-    ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-    defer cancel()
-    addr, err := urlToMetadata(hmflowLatencyURL)
-    if err != nil { return 0, err }
-    if _, err = p.hmflowLatencyRequest(ctx, &addr); err != nil {
-        return 0, fmt.Errorf("HMFlow: latency warm-up failed: %w", err)
-    }
-    elapsed, err := p.hmflowLatencyRequest(ctx, &addr)
-    if err != nil { return 0, fmt.Errorf("HMFlow: latency measurement failed: %w", err) }
-    ms := elapsed / time.Millisecond
-    if ms < 1 { ms = 1 }
-    return uint16(ms), nil
+(root / 'adapter/hmflow_latency.go').write_bytes((pathlib.Path(__file__).parent / 'hmflow_latency.go').read_bytes())
+
+# 仅向主动测速的调用方报告会话来源与外层地址族所需的地址类型。
+replace('transport/anytls/session/client.go', 'func (c *Client) CreateStream(ctx context.Context)', '''type hmflowSessionObserverKey struct{}
+
+func WithHMFlowSessionObserver(ctx context.Context, observe func(bool, net.Addr)) context.Context {
+    return context.WithValue(ctx, hmflowSessionObserverKey{}, observe)
 }
 
-func (p *Proxy) hmflowLatencyRequest(ctx context.Context, addr *C.Metadata) (time.Duration, error) {
-    if err := ctx.Err(); err != nil { return 0, err }
-    req, err := http.NewRequest(http.MethodHead, hmflowLatencyURL, nil)
-    if err != nil { return 0, err }
-    req = req.WithContext(ctx)
-    req.Close = true
-    instance, err := p.DialContext(ctx, addr)
-    if err != nil { return 0, err }
-    defer instance.Close()
-    stop := context.AfterFunc(ctx, func() { _ = instance.Close() })
-    defer stop()
-    if err := ctx.Err(); err != nil { return 0, err }
-    transport := &http.Transport{
-        DisableKeepAlives: true,
-        DialContext: func(context.Context, string, string) (net.Conn, error) { return instance, nil },
+func (c *Client) CreateStream(ctx context.Context)''')
+replace('transport/anytls/session/client.go', 'if session == nil {\n\t\tsession, err = c.createSession(ctx)', '''reused := session != nil
+    if session == nil {
+        session, err = c.createSession(ctx)''')
+replace('transport/anytls/session/client.go', '\n\tstream.dieHook = func()', '''
+    if observe, ok := ctx.Value(hmflowSessionObserverKey{}).(func(bool, net.Addr)); ok {
+        observe(reused, session.conn.RemoteAddr())
     }
-    client := &http.Client{
-        Transport: transport,
-        CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-    }
-    defer client.CloseIdleConnections()
-    // TCP/TLS and substream establishment finish before the measured request.
-    start := time.Now()
-    resp, err := client.Do(req)
-    elapsed := time.Since(start)
-    if err != nil { return 0, err }
-    defer resp.Body.Close()
-    if err := ctx.Err(); err != nil { return 0, err }
-    if resp.StatusCode != http.StatusNoContent || resp.Header.Get("X-HMengine-Flow-Probe") != "1" {
-        return 0, fmt.Errorf("HMFlow: latency endpoint unavailable (HTTP %d)", resp.StatusCode)
-    }
-    return elapsed, nil
-}
-
-// URLTest get the delay for the specified URL''')
+    stream.dieHook = func()''')
 with (root / 'transport/vmess/hmflow_tls.go').open('w', encoding='utf-8', newline='\n') as output:
     output.write((pathlib.Path(__file__).parent / 'hmflow_tls.go').read_text(encoding='utf-8'))
 

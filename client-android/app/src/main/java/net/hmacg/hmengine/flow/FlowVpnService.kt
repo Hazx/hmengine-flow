@@ -18,6 +18,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
+import org.json.JSONObject
 
 class FlowVpnService : VpnService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -199,7 +200,14 @@ class FlowVpnService : VpnService() {
         Session.state.value = state.copy(busy = true)
         scope.launch {
             var delay: Int? = null; var error = ""
-            try { delay = (native.value(native.latency()) as Number).toInt() }
+            try {
+                val level = repo.config.value.logLevel
+                val result = native.value(native.latency(level == "info")) as JSONObject
+                delay = result.getInt("delay")
+                if (ticket == epoch.get()) {
+                    result.optJSONObject("timing")?.let { Diagnostics.latency(level, delay, it) }
+                }
+            }
             catch (_: Exception) {
                 error = "测速失败，请检查服务端测速功能及线路状态"
                 if (ticket == epoch.get()) Diagnostics.warn(repo.config.value.logLevel, error)

@@ -9,7 +9,7 @@ class NativeCore(private val service: VpnService) {
     external fun start(config: String, home: String, selected: String, fd: Int, token: Long): String
     external fun stop(token: Long = 0)
     external fun cancel(token: Long)
-    external fun latency(): String
+    external fun latency(diagnostics: Boolean): String
     external fun fetch(name: String): String
     external fun reload(config: String): String
     fun value(response: String): Any? {

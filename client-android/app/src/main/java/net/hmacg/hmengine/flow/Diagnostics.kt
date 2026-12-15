@@ -3,6 +3,7 @@ package net.hmacg.hmengine.flow
 import java.io.File
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import org.json.JSONObject
 
 internal enum class ConnectionFailure(val code: String, val description: String) {
     CONFIG("config", "线路或核心配置检查失败"),
@@ -52,6 +53,22 @@ internal object Diagnostics {
     fun info(level: String, message: String) = record(level, Level.INFO, message)
     fun warn(level: String, message: String) = record(level, Level.WARN, message)
     fun error(message: String) = record("error", Level.ERROR, message)
+
+    fun latency(level: String, delay: Int, timing: JSONObject) {
+        fun duration(key: String) = timing.optLong(key, -1).let { if (it >= 0) "${it} ms" else "未知" }
+        val session = when (timing.optString("session")) {
+            "reused" -> "复用"
+            "new" -> "新建"
+            else -> "未知"
+        }
+        val family = when (timing.optString("family")) {
+            "IPv4" -> "IPv4"
+            "IPv6" -> "IPv6"
+            else -> "未知"
+        }
+        info(level, "测速 ${delay} ms，预热 ${duration("warmupMs")}，正式子流建立 ${duration("substreamMs")}，" +
+            "请求写入 ${duration("writeMs")}，等待响应头 ${duration("responseMs")}，AnyTLS 会话 $session，外层地址族 $family")
+    }
 
     private fun record(configured: String, level: Level, message: String) {
         val minimum = when (configured) {

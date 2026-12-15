@@ -59,7 +59,9 @@ JNIEXPORT void JNICALL Java_net_hmacg_hmengine_flow_NativeCore_stop(JNIEnv *env,
     if(!HMStop(token))return;
     pthread_mutex_lock(&lock);if(bridge)(*env)->DeleteGlobalRef(env,bridge);bridge=NULL;pthread_mutex_unlock(&lock);
 }
-JNIEXPORT jstring JNICALL Java_net_hmacg_hmengine_flow_NativeCore_latency(JNIEnv *env,jobject self) {return result(env,HMLatency());}
+JNIEXPORT jstring JNICALL Java_net_hmacg_hmengine_flow_NativeCore_latency(JNIEnv *env,jobject self,jboolean diagnostics) {
+    return result(env,HMLatency(diagnostics ? 1 : 0));
+}
 JNIEXPORT void JNICALL Java_net_hmacg_hmengine_flow_NativeCore_cancel(JNIEnv *env,jobject self,jlong token) {HMCancel(token);}
 JNIEXPORT jstring JNICALL Java_net_hmacg_hmengine_flow_NativeCore_fetch(JNIEnv *env,jobject self,jstring name) {char *n=utf8(env,name);char *out=HMFetch(n);free(n);return result(env,out);}
 JNIEXPORT jstring JNICALL Java_net_hmacg_hmengine_flow_NativeCore_reload(JNIEnv *env,jobject self,jstring config) {char *c=utf8(env,config);char *out=HMReload(c);free(c);return result(env,out);}

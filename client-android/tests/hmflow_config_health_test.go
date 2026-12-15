@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"bufio"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -10,15 +11,18 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/metacubex/mihomo/adapter"
 	"github.com/metacubex/mihomo/adapter/outbound"
 	"github.com/metacubex/mihomo/transport/anytls/padding"
 	"github.com/metacubex/mihomo/transport/anytls/session"
+	M "github.com/metacubex/sing/common/metadata"
 )
 
 func TestHMFlowParsedAnyTLSHealth(t *testing.T) {
@@ -33,13 +37,9 @@ func TestHMFlowParsedAnyTLSHealth(t *testing.T) {
 	}
 	defer listener.Close()
 	authenticated := make(chan error, 1)
+	probes := make(chan error, 2)
 	var streams atomic.Int32
-	go func() {
-		conn, err := listener.Accept()
-		if err != nil {
-			authenticated <- err
-			return
-		}
+	serve := func(conn net.Conn) {
 		defer conn.Close()
 		_ = conn.SetDeadline(time.Now().Add(4 * time.Second))
 		var auth [34]byte
@@ -60,8 +60,21 @@ func TestHMFlowParsedAnyTLSHealth(t *testing.T) {
 
 		var pad atomic.Pointer[padding.PaddingFactory]
 		padding.UpdatePaddingScheme(padding.DefaultPaddingScheme, &pad)
-		s := session.NewServerSession(conn, func(*session.Stream) { streams.Add(1) }, &pad)
+		s := session.NewServerSession(conn, func(stream *session.Stream) {
+			defer stream.Close()
+			streams.Add(1)
+			probes <- handleLatencyProbe(stream)
+		}, &pad)
 		s.Run()
+	}
+	go func() {
+		for i := 0; i < 2; i++ {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go serve(conn)
+		}
 	}()
 
 	host, portText, err := net.SplitHostPort(listener.Addr().String())
@@ -111,4 +124,50 @@ func TestHMFlowParsedAnyTLSHealth(t *testing.T) {
 	if supported, err := outbound.HMFlowCheckHealth(ctx, direct.Adapter()); supported || err != nil {
 		t.Fatalf("DIRECT unexpectedly supports heartbeat: supported=%v, err=%v", supported, err)
 	}
+
+	var timing adapter.HMFlowLatencyTiming
+	delay, err := parsed.URLTest(adapter.WithHMFlowLatencyTiming(ctx, &timing),
+		"http://latency.hmengine-flow.invalid/ping", nil)
+	if err != nil {
+		t.Fatalf("latency probe: %v", err)
+	}
+	if err := <-authenticated; err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := <-probes; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if timing.Session != "reused" || timing.Family != "IPv4" {
+		t.Fatalf("unexpected transport diagnostics: %+v", timing)
+	}
+	if timing.WarmupMS < 40 || timing.WriteMS == nil || timing.ResponseMS == nil ||
+		*timing.ResponseMS < 30 || int64(delay)-*timing.WriteMS-*timing.ResponseMS > 1 {
+		t.Fatalf("unexpected phase timings for %d ms: %+v", delay, timing)
+	}
+}
+
+func handleLatencyProbe(stream *session.Stream) error {
+	destination, err := M.SocksaddrSerializer.ReadAddrPort(stream)
+	if err != nil {
+		return err
+	}
+	if destination.String() != "latency.hmengine-flow.invalid:80" {
+		return fmt.Errorf("unexpected destination %s", destination)
+	}
+	if err := stream.HandshakeSuccess(); err != nil {
+		return err
+	}
+	request, err := http.ReadRequest(bufio.NewReader(stream))
+	if err != nil {
+		return err
+	}
+	defer request.Body.Close()
+	if request.Method != http.MethodHead || request.URL.Path != "/ping" {
+		return fmt.Errorf("unexpected probe request")
+	}
+	time.Sleep(45 * time.Millisecond)
+	_, err = io.WriteString(stream, "HTTP/1.1 204 No Content\r\nX-HMengine-Flow-Probe: 1\r\nConnection: close\r\n\r\n")
+	return err
 }
