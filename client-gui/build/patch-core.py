@@ -120,12 +120,27 @@ func (t *AnyTLS) hmflowFailure(ctx context.Context) {
 }
 
 // SupportUOT implements''')
+# Parsed outbound adapters retain their cleanup wrapper while probing the underlying AnyTLS client.
+replace('adapter/outbound/base.go', 'func NewAutoCloseProxyAdapter(', """// HMFlowCheckHealth probes the AnyTLS adapter hidden behind the cleanup wrapper.
+func HMFlowCheckHealth(ctx context.Context, adapter C.ProxyAdapter) (bool, error) {
+    defer runtime.KeepAlive(adapter)
+    if wrapper, ok := adapter.(*autoCloseProxyAdapter); ok {
+        adapter = wrapper.ProxyAdapter
+    }
+    target, ok := adapter.(*AnyTLS)
+    if !ok {
+        return false, nil
+    }
+    return true, target.HMFlowHealth(ctx)
+}
+
+func NewAutoCloseProxyAdapter(""")
+replace('hub/route/proxies.go', '"github.com/metacubex/mihomo/adapter/outboundgroup"', '"github.com/metacubex/mihomo/adapter/outbound"\n\t"github.com/metacubex/mihomo/adapter/outboundgroup"')
 replace('hub/route/proxies.go', '\t\tr.Get("/delay", getProxyDelay)', '\t\tr.Get("/delay", getProxyDelay)\n\t\tr.Get("/hmflow-health", getHMFlowHealth)')
 replace('hub/route/proxies.go', 'func getProxyDelay(', '''func getHMFlowHealth(w http.ResponseWriter, r *http.Request) {
     proxy := r.Context().Value(CtxKeyProxy).(C.Proxy)
-    health, ok := proxy.Adapter().(interface { HMFlowHealth(context.Context) error })
-    if !ok { render.Status(r, http.StatusBadRequest); render.JSON(w,r,ErrBadRequest); return }
-    err := health.HMFlowHealth(r.Context())
+    supported, err := outbound.HMFlowCheckHealth(r.Context(), proxy.Adapter())
+    if !supported { render.Status(r, http.StatusBadRequest); render.JSON(w,r,ErrBadRequest); return }
     render.JSON(w, r, render.M{"ok":err == nil})
 }
 

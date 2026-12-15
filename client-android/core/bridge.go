@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/metacubex/mihomo/adapter/outbound"
 	"github.com/metacubex/mihomo/component/dialer"
 	M "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/hub/executor"
@@ -70,14 +71,14 @@ func HMStart(config *C.char, home *C.char, selected *C.char, fd C.int, token C.l
 	engine.Lock()
 	defer engine.Unlock()
 	if engine.cancel != nil {
-		return startFailure("config")
+		return startFailure("core-state")
 	}
 	engine.token = int64(token)
 	M.SetHomeDir(C.GoString(home))
 	dialer.DefaultSocketHook = protect
 	cfg, err := executor.ParseWithBytes([]byte(C.GoString(config)))
 	if err != nil {
-		return startFailure("config")
+		return startFailure("core-config")
 	}
 	executor.ApplyConfig(cfg, true)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -86,17 +87,15 @@ func HMStart(config *C.char, home *C.char, selected *C.char, fd C.int, token C.l
 	proxy := tunnel.Proxies()[engine.selected]
 	if proxy == nil {
 		cleanup()
-		return startFailure("config")
+		return startFailure("core-line")
 	}
-	health, ok := proxy.Adapter().(interface{ HMFlowHealth(context.Context) error })
 	probe, stop := context.WithTimeout(ctx, 8*time.Second)
-	if !ok {
-		stop()
-		cleanup()
-		return startFailure("config")
-	}
-	err = health.HMFlowHealth(probe)
+	supported, err := outbound.HMFlowCheckHealth(probe, proxy.Adapter())
 	stop()
+	if !supported {
+		cleanup()
+		return startFailure("health-unavailable")
+	}
 	if err != nil {
 		cleanup()
 		return startFailure(anytls.HMFlowHealthCode(err))

@@ -7,6 +7,10 @@ import kotlinx.coroutines.flow.asStateFlow
 
 internal enum class ConnectionFailure(val code: String, val description: String) {
     CONFIG("config", "线路或核心配置检查失败"),
+    CORE_CONFIG("core-config", "代理核心无法解析生成的配置"),
+    CORE_STATE("core-state", "代理核心已在运行，无法启动新连接"),
+    CORE_LINE("core-line", "代理核心找不到选中的线路"),
+    HEALTH_UNAVAILABLE("health-unavailable", "当前核心适配器无法执行 AnyTLS 心跳"),
     APPLICATIONS("applications", "分应用名单或 VPN 配置无效"),
     RULES("rules", "初始化分流规则失败"),
     VPN("vpn", "无法启动系统 VPN，请检查 VPN 授权"),
