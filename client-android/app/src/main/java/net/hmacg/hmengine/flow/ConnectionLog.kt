@@ -8,6 +8,8 @@ import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+private val vpnLogTerm = Regex("""(?:(?<=\p{IsHan}) )?VPN(?: (?=\p{IsHan}))?""")
+
 internal class ConnectionLog(private val file: File, private val limit: Int = 20_000_000) {
     private data class Entry(val text: String, val bytes: Int)
     data class Page(
@@ -54,7 +56,7 @@ internal class ConnectionLog(private val file: File, private val limit: Int = 20
 
     @Synchronized fun append(text: String) {
         if (!sessionOpen || awaitingFirstConnection) return
-        val line = text.replace('\r', ' ').replace('\n', ' ')
+        val line = logWording(text).replace('\r', ' ').replace('\n', ' ')
         val entry = Entry(line, utf8Size(line))
         if (entry.bytes > limit) return
 
@@ -78,7 +80,7 @@ internal class ConnectionLog(private val file: File, private val limit: Int = 20
         val end = (entries.size.toLong() - pagesBack.toLong() * pageSize).coerceAtLeast(0).toInt()
         val start = (end - pageSize).coerceAtLeast(0)
         return Page(
-            (start until end).joinToString("\n") { entries[it].text },
+            logWording((start until end).joinToString("\n") { entries[it].text }),
             start > 0,
             awaitingFirstConnection && entries.isNotEmpty(),
             storageError,
@@ -132,4 +134,6 @@ internal class ConnectionLog(private val file: File, private val limit: Int = 20
     }
 
     private fun utf8Size(line: String) = line.toByteArray(Charsets.UTF_8).size + 1
+
+    private fun logWording(text: String) = vpnLogTerm.replace(text, "代理")
 }

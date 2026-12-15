@@ -9,6 +9,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -68,10 +69,17 @@ internal fun LogWindow(close: () -> Unit) {
                 } else if (current.text.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("暂无日志") }
                 } else {
+                    val entries = remember(current.text) { current.text.split('\n') }
                     key(pagesBack) {
                         SelectionContainer {
                             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                                Text(current.text, style = MaterialTheme.typography.bodySmall)
+                                entries.forEachIndexed { index, entry ->
+                                    if (index > 0) {
+                                        // Compose joins selected text nodes directly. Keep one selectable newline.
+                                        Text("\n", Modifier.fillMaxWidth().height(6.dp), fontSize = 1.sp, lineHeight = 1.sp)
+                                    }
+                                    Text(entry, Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall)
+                                }
                             }
                         }
                     }

@@ -42,7 +42,22 @@ class DiagnosticsTest {
         reopened.append("未获得系统 VPN 授权")
         reopened.beginConnection()
         reopened.append("后续连接诊断")
-        assertEquals(ConnectionLog.Page("未获得系统 VPN 授权\n后续连接诊断"), reopened.page(0))
+        assertEquals(ConnectionLog.Page("未获得系统代理授权\n后续连接诊断"), reopened.page(0))
+    }
+
+    @Test fun usesProxyWordingInNewAndHistoricalLogs() {
+        val file = logFile()
+        file.writeText("连接失败 [vpn] 无法启动 VPN，请检查 VPN 授权\n")
+        val log = ConnectionLog(file)
+        log.openSession()
+        assertEquals(
+            ConnectionLog.Page("连接失败 [vpn] 无法启动代理，请检查代理授权", previousRun = true),
+            log.page(0),
+        )
+        log.beginConnection()
+        log.append("[info] VPN 已连接")
+        assertEquals("[info] 代理已连接\n", file.readText())
+        assertEquals("[info] 代理已连接", log.page(0).text)
     }
 
     @Test fun marksHistoryAfterTaskExitAndAllowsManualClear() {

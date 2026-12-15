@@ -10,8 +10,8 @@
     "cn-domain": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/cn.list",
     "cn-ip": "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geoip/cn.list"
   },
-  "project": "1.0.5",
-  "versionCode": 6,
+  "project": "1.0.6",
+  "versionCode": 7,
   "applicationId": "net.hmacg.hmengine.flow",
   "minSdk": 35,
   "compileSdk": 36,
