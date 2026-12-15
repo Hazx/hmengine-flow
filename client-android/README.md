@@ -104,17 +104,23 @@ bash build.sh --variant debug
 
 入口检测本机及 Docker 节点 CPU 架构。X86-64 节点使用 amd64 容器交叉编译 ARM64；ARM64 Docker 节点先检查 amd64 容器仿真能力，缺失时提示配置 binfmt/QEMU，不自动修改宿主机。远程 Docker 节点使用其实际执行架构；构建上下文通过 Docker 上传，签名和输出的 bind mount 路径需在 Docker 节点同路径可见。
 
-所有镜像阶段基于 `ubuntu:resolute-20261123`，root 制作与执行，APT 使用清华源，Go 使用 `https://proxy.golang.org,direct` 和模块校验。使用 `--jobs 2` 调整并行度。
+所有镜像阶段基于 `ubuntu:resolute-20261123`，root 制作与执行，APT 使用清华源。使用 `--jobs 2` 调整并行度。
 
 ## 构建环境复用
 
-工具链镜像首次生成后保留，每次构建先检查本地是否存在相同配方的镜像。JDK、Go、Gradle、SDK/NDK 及固定版本的 `platform-tools` 安装在工具链镜像中，后续复用时跳过安装。Go 工具链安装包从[南京大学开源镜像站](https://mirror.nju.edu.cn/golang/)下载，并按锁定的 Go 官方 SHA-256 校验。Platform Tools 归档版本及校验值来自 [Android SDK 官方仓库元数据](https://dl.google.com/android/repository/repository2-1.xml)，下载后校验归档和安装版本。
+工具链镜像首次生成后保留，每次构建先检查本地是否存在相同配方的镜像。JDK、Go、Gradle、SDK/NDK 及固定版本的 `platform-tools` 安装在工具链镜像中，后续复用时跳过安装。Go 工具链安装包从[南京大学开源镜像站](https://mirror.nju.edu.cn/golang/)下载，并按锁定的 Go 官方 SHA-256 校验。Gradle 安装包从华为云开源镜像站下载，同样按锁定的官方 SHA-256 校验。[华为云 Gradle 镜像目录](https://mirrors.huaweicloud.com/gradle/)
+
+Platform Tools 归档版本及校验值来自 [Android SDK 官方仓库元数据](https://dl.google.com/android/repository/repository2-1.xml)，下载后校验归档和安装版本。
 
 工具版本、下载校验值、工具安装脚本、SDK 代理适配或基础镜像配方改变时生成新的工具链镜像；项目版本、核心版本、应用界面、README 或 Gradle 日志脚本的修改不会触发工具链重建。Debug 与 Release 共用同一套工具链。使用 `--rebuild-base` 强制重建，旧镜像保留，可通过 Docker 手动删除。
 
 BuildKit 分别保留 Go 模块、Go 编译及 Gradle 用户目录缓存，并启用 Gradle 构建缓存，复用适用的依赖和任务结果。首次构建、更换构建节点、清理 Docker 缓存或依赖变化时仍需下载；核心源码、规则快照及仓库元数据检查也可能联网。
 
 入口继承大小写 `http_proxy`、`https_proxy`、`no_proxy`，小写优先，包括显式空值；构建代理覆盖下载、Go 和 Gradle，不写入 APK 配置。基础镜像拉取仍由 Docker daemon/BuildKit 的代理控制。
+
+Gradle 插件和应用依赖优先从阿里云 Google、Central 和 Gradle Plugin 镜像解析，保留对应官方仓库。Go 模块优先从七牛云下载，使用 `GOPROXY=https://goproxy.cn,https://proxy.golang.org,direct`，保留 `GOSUMDB=sum.golang.org` 和模块校验。镜像收到模块缺失响应时，Go 会按顺序查询后备地址。
+
+如需让国内镜像直连，可在已有构建代理排除列表中追加 `maven.aliyun.com,goproxy.cn`。工具链安装包另用 `mirror.nju.edu.cn,mirrors.huaweicloud.com`。
 
 打包日志分别显示源码检出、补丁、Go 模块下载与校验、原生编译、规则下载和 Gradle 阶段。Git 拉取、Go 模块下载和规则快照下载的总超时分别为 5、15、5 分钟。若下载超时，可按报错中的阶段检查构建节点的网络和代理配置，再使用原命令重试。
 

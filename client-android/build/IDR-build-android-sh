@@ -39,7 +39,7 @@ stage "应用核心补丁并格式化源码"
 python3 /workspace/build/patch-core.py /build/mihomo
 cp -r /workspace/core hmflow_android
 gofmt -w adapter/adapter.go adapter/outbound/anytls.go transport/vmess/ dns/ transport/anytls/ hub/route/proxies.go listener/sing_tun/server_android.go hmflow_android/*.go
-export CGO_ENABLED=1 GOOS=android GOARCH=arm64 GOTOOLCHAIN=local GOPROXY=https://proxy.golang.org,direct GOSUMDB=sum.golang.org
+export CGO_ENABLED=1 GOOS=android GOARCH=arm64 GOTOOLCHAIN=local GOPROXY=https://goproxy.cn,https://proxy.golang.org,direct GOSUMDB=sum.golang.org
 export CC="$ANDROID_HOME/ndk/${v[2]}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang"
 export CGO_LDFLAGS='-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384'
 download "下载 Go 模块" 15m go mod download
