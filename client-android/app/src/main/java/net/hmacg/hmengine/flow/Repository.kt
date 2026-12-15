@@ -16,7 +16,11 @@ import javax.crypto.spec.GCMParameterSpec
 
 class FlowApp : Application() {
     lateinit var repository: Repository
-    override fun onCreate() { super.onCreate(); repository = Repository(this) }
+    override fun onCreate() {
+        super.onCreate()
+        Diagnostics.initialize(File(noBackupFilesDir, "connection.log"))
+        repository = Repository(this)
+    }
 }
 data class ConnectionState(val phase: String = "off", val lineId: String = "", val latency: Int? = null,
     val busy: Boolean = false, val message: String = "")

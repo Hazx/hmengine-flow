@@ -64,8 +64,8 @@ class MainActivity : ComponentActivity() {
         var editor by remember { mutableStateOf(false) }
         var saving by remember { mutableStateOf(false) }
         var showLogs by remember { mutableStateOf(false) }
+        var requestingConnection by remember { mutableStateOf(false) }
         BackHandler(enabled = !editor && !showLogs) {
-            Diagnostics.log.closeSession()
             finishAndRemoveTask()
         }
         if (showLogs) LogWindow { showLogs = false }
@@ -98,10 +98,13 @@ class MainActivity : ComponentActivity() {
             } catch (_: IllegalStateException) {
                 Diagnostics.error("当前状态无法启动 VPN 前台服务")
                 tell("无法启动 VPN，请在应用前台重试")
+            } finally {
+                requestingConnection = false
             }
         }
         val vpnPermission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
             if (it.resultCode == RESULT_OK) startVpn() else {
+                requestingConnection = false
                 Diagnostics.error("未获得系统 VPN 授权")
                 tell("未获得 VPN 授权")
             }
@@ -114,7 +117,16 @@ class MainActivity : ComponentActivity() {
         fun connect() {
             if (saving) { tell("请等待保存完成"); return }
             if (c.lines.none { it.id == c.selected }) { tell("请先添加并选择一条线路"); return }
-            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) notifications.launch(Manifest.permission.POST_NOTIFICATIONS) else requestVpn()
+            if (requestingConnection) return
+            requestingConnection = true
+            scope.launch {
+                withContext(Dispatchers.IO) { Diagnostics.log.beginConnection() }
+                if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    requestVpn()
+                }
+            }
         }
         LaunchedEffect(session.message) { if (session.message.isNotEmpty()) { val message = session.message; snackbar.showSnackbar(message); if (Session.state.value.message == message) Session.state.value = Session.state.value.copy(message = "") } }
         LaunchedEffect(Unit) { repo.loadError?.let { snackbar.showSnackbar(it) } }

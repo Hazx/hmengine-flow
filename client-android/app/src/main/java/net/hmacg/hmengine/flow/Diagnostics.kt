@@ -1,9 +1,8 @@
 package net.hmacg.hmengine.flow
 
+import java.io.File
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
 
 internal enum class ConnectionFailure(val code: String, val description: String) {
     CONFIG("config", "线路或核心配置检查失败"),
@@ -40,53 +39,14 @@ internal inline fun <T> connectionStep(failure: ConnectionFailure, block: () -> 
     throw ConnectionException(failure)
 }
 
-internal class TemporaryLog(private val limit: Int = 20_000_000) {
-    private data class Entry(val text: String, val bytes: Int)
-    data class Page(val text: String, val hasOlder: Boolean)
-
-    private val entries = ArrayDeque<Entry>()
-    private var bytes = 0
-    private var enabled = false
-    private val changes = MutableStateFlow(0L)
-    val revision = changes.asStateFlow()
-
-    @Synchronized fun openSession() {
-        enabled = true
-    }
-
-    @Synchronized fun closeSession() {
-        enabled = false
-        clear()
-    }
-
-    @Synchronized fun clear() {
-        entries.clear()
-        bytes = 0
-        changes.value++
-    }
-
-    @Synchronized fun append(text: String) {
-        if (!enabled) return
-        val size = text.toByteArray(Charsets.UTF_8).size + 1
-        if (size > limit) return
-        while (bytes > limit - size) {
-            bytes -= entries.removeFirst().bytes
-        }
-        entries.addLast(Entry(text, size))
-        bytes += size
-        changes.value++
-    }
-
-    @Synchronized fun page(pagesBack: Int, pageSize: Int = 128): Page {
-        val end = (entries.size.toLong() - pagesBack.toLong() * pageSize).coerceAtLeast(0).toInt()
-        val start = (end - pageSize).coerceAtLeast(0)
-        return Page((start until end).joinToString("\n") { entries[it].text }, start > 0)
-    }
-}
-
 internal object Diagnostics {
     private enum class Level { INFO, WARN, ERROR }
-    val log = TemporaryLog()
+    lateinit var log: ConnectionLog
+        private set
+
+    fun initialize(file: File) {
+        log = ConnectionLog(file)
+    }
     private val timestamp = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss")
 
     fun info(level: String, message: String) = record(level, Level.INFO, message)
