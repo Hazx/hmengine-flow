@@ -7,9 +7,11 @@ import java.net.InetAddress
 import java.security.cert.CertificateFactory
 import java.util.UUID
 
+private const val defaultDnsAddress = "223.5.5.5"
+
 data class Line(val id: String = UUID.randomUUID().toString(), val name: String = "", val host: String = "",
     val port: Int = 8443, val password: String = "", val sni: String = "", val trust: String = "certificate",
-    val certificate: String = "", val pin: String = "") {
+    val certificate: String = "", val pin: String = "", val remoteDns: String = "") {
     fun checked(): Line {
         require(name.isNotBlank() && name.length <= 80) { "线路名称须为 1～80 个字符" }
         require(port in 1..65535) { "服务端口须为 1～65535" }
@@ -17,13 +19,17 @@ data class Line(val id: String = UUID.randomUUID().toString(), val name: String 
         require(trust in listOf("certificate", "system", "pin")) { "证书信任方式无效" }
         if (trust == "certificate") Certificates.checked(certificate)
         if (trust == "pin") require(runCatching { java.util.Base64.getDecoder().decode(pin).size == 32 }.getOrDefault(false)) { "公钥指纹须为 Base64 SHA-256 SPKI" }
-        return copy(host = address(host), sni = address(sni.ifBlank { host }))
+        val dns = remoteDns.trim()
+        return copy(host = address(host), sni = address(sni.ifBlank { host }),
+            remoteDns = if (dns.isEmpty()) "" else dnsAddress(dns))
     }
     fun json() = JSONObject().put("id", id).put("name", name).put("host", host).put("port", port)
         .put("password", password).put("sni", sni).put("trust", trust).put("certificate", certificate).put("pin", pin)
+        .put("remoteDns", remoteDns)
     companion object {
         fun parse(o: JSONObject) = Line(o.getString("id"), o.getString("name"), o.getString("host"), o.getInt("port"),
-            o.getString("password"), o.optString("sni"), o.optString("trust", "certificate"), o.optString("certificate"), o.optString("pin")).checked()
+            o.getString("password"), o.optString("sni"), o.optString("trust", "certificate"), o.optString("certificate"),
+            o.optString("pin"), o.optString("remoteDns")).checked()
     }
 }
 object Certificates {
@@ -68,12 +74,21 @@ fun ipRange(text: String): String {
     require(bits != null && bits in 0..max) { "CIDR 前缀长度无效" }
     return "$host/$bits"
 }
+private fun dnsAddress(text: String): String {
+    val ip = text.trim()
+    if (':' in ip) return address(ip)
+    val parts = ip.split('.')
+    require(parts.size == 4 && parts.all { it.matches(Regex("[0-9]{1,3}")) && it.toInt() <= 255 }) {
+        "DNS 地址须为 IPv4 或 IPv6 地址"
+    }
+    return parts.joinToString(".") { it.toInt().toString() }
+}
 data class AppConfig(val lines: List<Line> = emptyList(), val selected: String = "", val lastConnected: String = "",
     val appMode: String = "all", val packages: Set<String> = emptySet(), val routingMode: String = "rule",
     val bypassLAN: Boolean = true, val bypassDomains: Boolean = true, val bypassIPs: Boolean = true,
     val cnDomain: Boolean = true, val cnIP: Boolean = true, val domains: List<String> = emptyList(), val ips: List<String> = emptyList(),
     val autoUpdate: Boolean = true, val updateHours: Int = 24, val updatedAt: Long = 0,
-    val dns: String = "223.5.5.5", val dnsMode: String = "udp-tcp", val logLevel: String = "warn",
+    val dns: String = defaultDnsAddress, val dnsMode: String = "udp-tcp", val logLevel: String = "warn",
     val upstreamEnabled: Boolean = false, val upstreamHost: String = "", val upstreamPort: Int = 8080,
     val upstreamUsername: String = "", val upstreamPassword: String = "") {
     fun checked(): AppConfig {
@@ -83,7 +98,7 @@ data class AppConfig(val lines: List<Line> = emptyList(), val selected: String =
         require(appMode in listOf("all", "include", "exclude")) { "分应用模式无效" }
         require(packages.size <= 10000 && packages.all { it.matches(Regex("[A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+")) }) { "应用包名无效" }
         require(routingMode in listOf("rule", "global") && logLevel in listOf("info", "warn", "error")) { "模式或日志级别无效" }
-        ipRange(dns).also { require(!dns.contains('/')) { "DNS 地址不能包含 CIDR" } }
+        dnsAddress(dns)
         require(dnsMode in listOf("udp-tcp", "tcp-udp", "udp", "tcp")) { "DNS 查询方式无效" }
         require(updateHours in 1..720 && domains.size <= 10000 && ips.size <= 10000) { "规则数量或更新间隔无效" }
         domains.forEach { domainRule(it) }; ips.forEach(::ipRange)
@@ -112,7 +127,7 @@ data class AppConfig(val lines: List<Line> = emptyList(), val selected: String =
                 o.optString("appMode", "all"), strings("packages").toSet(), o.optString("routingMode", "rule"),
                 o.optBoolean("bypassLAN", true), o.optBoolean("bypassDomains", true), o.optBoolean("bypassIPs", true),
                 o.optBoolean("cnDomain", true), o.optBoolean("cnIP", true), strings("domains"), strings("ips"),
-                o.optBoolean("autoUpdate", true), o.optInt("updateHours", 24), o.optLong("updatedAt"), o.optString("dns", "223.5.5.5"),
+                o.optBoolean("autoUpdate", true), o.optInt("updateHours", 24), o.optLong("updatedAt"), o.optString("dns", defaultDnsAddress),
                 o.optString("dnsMode", "udp-tcp"), o.optString("logLevel", "warn"), o.optBoolean("upstreamEnabled"),
                 o.optString("upstreamHost"), o.optInt("upstreamPort", 8080), o.optString("upstreamUsername"), o.optString("upstreamPassword")).checked()
         }
@@ -146,14 +161,21 @@ object CoreConfig {
             }
         }
         rules += "MATCH,FLOW"
-        val dnsHost = if (':' in c.dns) "[${c.dns}]" else c.dns
-        fun dns(via: String) = "${if (c.dnsMode.startsWith("udp")) "udp" else "tcp"}://$dnsHost:53#${if (via.isNotEmpty()) "$via&" else ""}hmflow-dns=${c.dnsMode}"
+        fun dns(ip: String, mode: String, via: String = ""): String {
+            val host = if (':' in ip) "[$ip]" else ip
+            val protocol = if (mode.startsWith("udp")) "udp" else "tcp"
+            val proxy = if (via.isNotEmpty()) "$via&" else ""
+            return "$protocol://$host:53#${proxy}hmflow-dns=$mode"
+        }
+        val bootstrapDns = dnsAddress(c.dns)
+        val remoteDns = dnsAddress(line.remoteDns.ifBlank { defaultDnsAddress })
         val bootstrap = if (c.upstreamEnabled && (c.upstreamHost.contains(':') || c.upstreamHost.matches(Regex("[0-9.]+")))) "UPSTREAM" else ""
         return JSONObject().put("mode", "rule").put("ipv6", true).put("log-level", if (c.logLevel == "warn") "warning" else c.logLevel)
             .put("find-process-mode", "off").put("proxies", proxies).put("rules", JSONArray(rules)).put("rule-providers", providers)
             .put("proxy-groups", JSONArray().put(JSONObject().put("name", "FLOW").put("type", "select").put("proxies", JSONArray(listOf(line.id)))))
             .put("dns", JSONObject().put("enable", true).put("ipv6", true).put("enhanced-mode", "redir-host")
-                .put("nameserver", JSONArray(listOf(dns("FLOW")))).put("default-nameserver", JSONArray(listOf(dns(""))))
-                .put("proxy-server-nameserver", JSONArray(listOf(dns(bootstrap))))).toString()
+                .put("nameserver", JSONArray(listOf(dns(remoteDns, "udp-tcp", "FLOW"))))
+                .put("default-nameserver", JSONArray(listOf(dns(bootstrapDns, c.dnsMode))))
+                .put("proxy-server-nameserver", JSONArray(listOf(dns(bootstrapDns, c.dnsMode, bootstrap))))).toString()
     }
 }

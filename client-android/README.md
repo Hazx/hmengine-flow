@@ -4,7 +4,7 @@ HMengine-Flow 安卓客户端使用 Kotlin + Jetpack Compose 提供原生界面�
 
 [返回项目介绍](../README.md) · [服务端说明](../server-docker/README.md)
 
-项目版本：`1.0.6`。应用 ID：`net.hmacg.hmengine.flow`。
+项目版本：`1.0.7`。应用 ID：`net.hmacg.hmengine.flow`。
 
 # 支持平台
 
@@ -88,7 +88,9 @@ APK 附带规则快照。自动更新默认开启，间隔默认 24 小时，可
 
 ## 本机设置
 
-DNS 地址默认 `223.5.5.5`，支持“优先UDP+备用TCP”“优先TCP+备用UDP”“仅UDP”“仅TCP”，默认第一项。业务 DNS 经当前线路，业务 UDP 由 UoT 承载；引导查询保持既有路径，混合方式依次回退，单协议方式不擅自改用另一协议。
+设置中的“引导 DNS”用于连接前解析线路或上游代理的域名，默认 `223.5.5.5`。填写 IP 地址的端点无需域名解析。引导 DNS 支持“优先UDP+备用TCP”“优先TCP+备用UDP”“仅UDP”“仅TCP”，默认第一项。
+
+每条线路可填写“远端 DNS”，留空使用 `223.5.5.5`。客户端接管的普通 DNS 查询通过当前 AnyTLS 线路发送，由远端服务连接该 DNS 的 53 端口。优先使用经 UoT 承载的 UDP，失败时通过同一线路改用 TCP。远端 DNS 需从服务端可达，并符合服务端的目标地址限制。
 
 可统一配置上游 HTTP CONNECT 代理，支持无认证和 Basic 认证，所有线路共用。仅能通过上游联网时，优先填写上游代理 IP，避免上游名称依赖本机引导 DNS。
 
@@ -156,8 +158,8 @@ bash build.sh --variant release
 签名容器完成 16KB ZIP 对齐、签名校验、所有原生库的 ARM64 ABI、ELF 与 16KB LOAD 段对齐检查、核心库的 JNI 导出检查及应用 ID/版本/SDK 检查。产物位于 `output/`：
 
 ```text
-HMengine-Flow-1.0.6-android-arm64.apk
-HMengine-Flow-1.0.6-android-arm64.apk.sha256
+HMengine-Flow-1.0.7-android-arm64.apk
+HMengine-Flow-1.0.7-android-arm64.apk.sha256
 ```
 
 Debug 文件名增加 `-debug`，测试签名密钥保存在 `.cache/signing/debug.jks` 并复用。Debug 与 Release 使用相同应用 ID、不同签名，切换签名不能直接覆盖安装。正式更新使用同一签名密钥并递增版本代码。

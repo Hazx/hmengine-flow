@@ -41,6 +41,7 @@ fun portInput(value: String) = value.filter { it in '0'..'9' }.take(5).let { if 
                     Field("线路名称，例如：运维链路A线", line.name, { line = line.copy(name = it) })
                     Field("服务端地址", line.host, { line = line.copy(host = it) })
                     Field("服务端口", port, { port = portInput(it) }, numeric = true)
+                    Field("远端 DNS（选填，默认 223.5.5.5）", line.remoteDns, { line = line.copy(remoteDns = it) })
                     Field("服务密码", line.password, { line = line.copy(password = it) }, password = true)
                     Field("TLS 服务端名称", line.sni, { line = line.copy(sni = it) })
                     Choice("服务端身份验证", line.trust, listOf("certificate" to "服务器证书", "system" to "系统信任", "pin" to "固定公钥指纹")) { line = line.copy(trust = it) }
@@ -118,8 +119,8 @@ internal fun SettingsPage(
     }) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
             Text("本机设置", style = MaterialTheme.typography.titleLarge)
-            Field("DNS 地址", draft.dns, { draft = draft.copy(dns = it) })
-            Choice("DNS 查询方式", draft.dnsMode, listOf("udp-tcp" to "优先UDP+备用TCP", "tcp-udp" to "优先TCP+备用UDP", "udp" to "仅UDP", "tcp" to "仅TCP")) { draft = draft.copy(dnsMode = it) }
+            Field("引导 DNS 地址", draft.dns, { draft = draft.copy(dns = it) })
+            Choice("引导 DNS 查询方式", draft.dnsMode, listOf("udp-tcp" to "优先UDP+备用TCP", "tcp-udp" to "优先TCP+备用UDP", "udp" to "仅UDP", "tcp" to "仅TCP")) { draft = draft.copy(dnsMode = it) }
             Choice("日志级别", draft.logLevel, listOf("info" to "info", "warn" to "warn", "error" to "error")) { draft = draft.copy(logLevel = it) }
             Toggle("通过上游 HTTP 正向代理连接", draft.upstreamEnabled) { draft = draft.copy(upstreamEnabled = it) }
             if (draft.upstreamEnabled) {

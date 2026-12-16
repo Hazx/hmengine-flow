@@ -29,12 +29,34 @@ class ModelTest {
         assertFalse(JSONObject(CoreConfig.make(c.copy(routingMode="global"),"/private")).getJSONObject("rule-providers").has("cn-ip"))
     }
     @Test fun dnsModesAndUpstreamKeepExpectedPaths() {
-        val l=line()
+        val l=line().copy(remoteDns="8.8.8.8")
         for (mode in listOf("udp-tcp","tcp-udp","udp","tcp")) {
             val c=AppConfig(lines=listOf(l),selected=l.id,dns="2001:4860:4860::8888",dnsMode=mode,upstreamEnabled=true,upstreamHost="127.0.0.1")
             val o=JSONObject(CoreConfig.make(c,"/private"));assertEquals("UPSTREAM",o.getJSONArray("proxies").getJSONObject(1).getString("dialer-proxy"))
-            val dns=o.getJSONObject("dns");assertTrue(dns.getJSONArray("nameserver").getString(0).endsWith("#FLOW&hmflow-dns=$mode"))
-            assertTrue(dns.getJSONArray("proxy-server-nameserver").getString(0).contains("#UPSTREAM&"))
+            val dns = o.getJSONObject("dns")
+            val protocol = if (mode.startsWith("udp")) "udp" else "tcp"
+            val bootstrap = "$protocol://[2001:4860:4860::8888]:53"
+            assertEquals("udp://8.8.8.8:53#FLOW&hmflow-dns=udp-tcp", dns.getJSONArray("nameserver").getString(0))
+            assertEquals("$bootstrap#UPSTREAM&hmflow-dns=$mode", dns.getJSONArray("proxy-server-nameserver").getString(0))
+            assertEquals("$bootstrap#hmflow-dns=$mode", dns.getJSONArray("default-nameserver").getString(0))
+        }
+    }
+    @Test fun legacyLinesDefaultToRemoteDnsAndEachLineKeepsItsOwnAddress() {
+        val first = line().copy(remoteDns = "8.8.8.8")
+        val second = line().copy(remoteDns = "2606:4700:4700::1111")
+        val settings = AppConfig(lines = listOf(first, second), selected = first.id, dns = "9.9.9.9", dnsMode = "tcp")
+        assertEquals(settings, AppConfig.parse(settings.json()))
+        val legacy = settings.json().apply { getJSONArray("lines").getJSONObject(0).remove("remoteDns") }
+        val restored = AppConfig.parse(legacy)
+        assertEquals("9.9.9.9", restored.dns)
+        assertEquals("", restored.lines.first().remoteDns)
+        fun remote(c: AppConfig) = JSONObject(CoreConfig.make(c, "/private"))
+            .getJSONObject("dns").getJSONArray("nameserver").getString(0)
+        assertEquals("udp://223.5.5.5:53#FLOW&hmflow-dns=udp-tcp", remote(restored))
+        assertEquals("udp://8.8.8.8:53#FLOW&hmflow-dns=udp-tcp", remote(settings))
+        assertEquals("udp://[2606:4700:4700::1111]:53#FLOW&hmflow-dns=udp-tcp", remote(settings.copy(selected = second.id)))
+        for (invalid in listOf("dns.example.com", "8.8.8.8/32", "8.8.8.256", "8.8.8.8:53")) {
+            assertThrows(IllegalArgumentException::class.java) { first.copy(remoteDns = invalid).checked() }
         }
     }
     @Test fun editingInactiveLinesDoesNotChangeRunningCoreConfiguration() {

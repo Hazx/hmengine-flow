@@ -23,6 +23,9 @@ replace('adapter/outbound/anytls.go', 'tlsConfig := &vmess.TLSConfig{', '''tlsCo
     HMRootPEM: option.HMRootPEM,
     HMSPKI: option.HMSPKI,
     HMMinTLS: option.HMMinTLS,''')
+# 分流完成后，使用 redir-host 已解析的目标 IP，避免服务端再次解析。
+replace('adapter/outbound/anytls.go', 'c, err := t.client.CreateProxy(ctx, M.ParseSocksaddrHostPort(metadata.String(), metadata.DstPort))',
+        'destination := metadata.Pure()\n\tc, err := t.client.CreateProxy(ctx, M.ParseSocksaddrHostPort(destination.String(), destination.DstPort))')
 replace('transport/vmess/tls.go', 'type TLSConfig struct {', '''type TLSConfig struct {
     HMRootPEM string
     HMSPKI string
@@ -97,7 +100,7 @@ replace('transport/anytls/client.go', '\tb := buf.NewPacket()', '\tstop := conte
 with (root / 'transport/anytls/hmflow_health.go').open('w', encoding='utf-8', newline='\n') as output:
     output.write((pathlib.Path(__file__).parent / 'hmflow_health.go').read_text(encoding='utf-8'))
 replace('adapter/outbound/anytls.go', '\t"context"', '\t"context"\n\t"encoding/json"\n\t"fmt"')
-for destination in ['M.ParseSocksaddrHostPort(metadata.String(), metadata.DstPort)', 'uot.RequestDestination(2)']:
+for destination in ['M.ParseSocksaddrHostPort(destination.String(), destination.DstPort)', 'uot.RequestDestination(2)']:
     old = 'c, err := t.client.CreateProxy(ctx, ' + destination + ')\n\tif err != nil {\n\t\treturn nil, err'
     new = old.replace('return nil, err', 't.hmflowFailure(ctx)\n\t\treturn nil, err')
     replace('adapter/outbound/anytls.go', old, new)
