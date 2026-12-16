@@ -11,7 +11,7 @@ private const val defaultDnsAddress = "223.5.5.5"
 
 data class Line(val id: String = UUID.randomUUID().toString(), val name: String = "", val host: String = "",
     val port: Int = 8443, val password: String = "", val sni: String = "", val trust: String = "certificate",
-    val certificate: String = "", val pin: String = "", val remoteDns: String = "") {
+    val certificate: String = "", val pin: String = "", val remoteDns: String = "", val allowIPv6: Boolean = false) {
     fun checked(): Line {
         require(name.isNotBlank() && name.length <= 80) { "线路名称须为 1～80 个字符" }
         require(port in 1..65535) { "服务端口须为 1～65535" }
@@ -25,11 +25,17 @@ data class Line(val id: String = UUID.randomUUID().toString(), val name: String 
     }
     fun json() = JSONObject().put("id", id).put("name", name).put("host", host).put("port", port)
         .put("password", password).put("sni", sni).put("trust", trust).put("certificate", certificate).put("pin", pin)
-        .put("remoteDns", remoteDns)
+        .put("remoteDns", remoteDns).put("allowIPv6", allowIPv6)
     companion object {
         fun parse(o: JSONObject) = Line(o.getString("id"), o.getString("name"), o.getString("host"), o.getInt("port"),
             o.getString("password"), o.optString("sni"), o.optString("trust", "certificate"), o.optString("certificate"),
-            o.optString("pin"), o.optString("remoteDns")).checked()
+            o.optString("pin"), o.optString("remoteDns"), o.optBoolean("allowIPv6", false)).checked()
+    }
+
+    internal fun checkedRemoteDns(): String {
+        val dns = dnsAddress(remoteDns.ifBlank { defaultDnsAddress })
+        if (!allowIPv6 && ':' in dns) throw ConnectionException(ConnectionFailure.REMOTE_DNS_IPV6)
+        return dns
     }
 }
 object Certificates {
@@ -147,7 +153,7 @@ object CoreConfig {
             .put("port", c.upstreamPort).put("username", c.upstreamUsername).put("password", c.upstreamPassword))
         proxies.put(JSONObject().put("name", line.id).put("type", "anytls").put("server", line.host).put("port", line.port)
             .put("password", line.password).put("sni", line.sni.ifBlank { line.host }).put("udp", true).put("alpn", JSONArray(listOf("http/1.1")))
-            .put("skip-cert-verify", false).put("hmflow-min-tls", true).apply {
+            .put("skip-cert-verify", false).put("hmflow-min-tls", true).put("hmflow-ipv4-only", !line.allowIPv6).apply {
                 if (line.trust == "certificate") put("hmflow-root-pem", line.certificate)
                 if (line.trust == "pin") put("hmflow-spki", line.pin)
                 if (c.upstreamEnabled) put("dialer-proxy", "UPSTREAM")
@@ -173,12 +179,12 @@ object CoreConfig {
             return "$protocol://$host:53#${proxy}hmflow-dns=$mode"
         }
         val bootstrapDns = dnsAddress(c.dns)
-        val remoteDns = dnsAddress(line.remoteDns.ifBlank { defaultDnsAddress })
+        val remoteDns = line.checkedRemoteDns()
         val bootstrap = if (c.upstreamEnabled && (c.upstreamHost.contains(':') || c.upstreamHost.matches(Regex("[0-9.]+")))) "UPSTREAM" else ""
         return JSONObject().put("mode", "rule").put("ipv6", true).put("log-level", if (c.logLevel == "warn") "warning" else c.logLevel)
             .put("find-process-mode", "off").put("proxies", proxies).put("rules", JSONArray(rules)).put("rule-providers", providers)
             .put("proxy-groups", JSONArray().put(JSONObject().put("name", "FLOW").put("type", "select").put("proxies", JSONArray(listOf(line.id)))))
-            .put("dns", JSONObject().put("enable", true).put("ipv6", true).put("enhanced-mode", "redir-host")
+            .put("dns", JSONObject().put("enable", true).put("ipv6", line.allowIPv6).put("enhanced-mode", "redir-host")
                 .put("nameserver", JSONArray(listOf(dns(remoteDns, "udp-tcp", "FLOW"))))
                 .put("default-nameserver", JSONArray(listOf(dns(bootstrapDns, c.dnsMode))))
                 .put("proxy-server-nameserver", JSONArray(listOf(dns(bootstrapDns, c.dnsMode, bootstrap))))).toString()

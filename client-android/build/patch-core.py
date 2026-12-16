@@ -16,6 +16,7 @@ def replace(file, old, new):
 
 
 replace('adapter/outbound/anytls.go', 'type AnyTLSOption struct {', '''type AnyTLSOption struct {
+    HMIPv4Only bool `proxy:"hmflow-ipv4-only,omitempty"`
     HMRootPEM string `proxy:"hmflow-root-pem,omitempty"`
     HMSPKI string `proxy:"hmflow-spki,omitempty"`
     HMMinTLS bool `proxy:"hmflow-min-tls,omitempty"`''')
@@ -23,9 +24,28 @@ replace('adapter/outbound/anytls.go', 'tlsConfig := &vmess.TLSConfig{', '''tlsCo
     HMRootPEM: option.HMRootPEM,
     HMSPKI: option.HMSPKI,
     HMMinTLS: option.HMMinTLS,''')
-# 分流完成后，使用 redir-host 已解析的目标 IP，避免服务端再次解析。
 replace('adapter/outbound/anytls.go', 'c, err := t.client.CreateProxy(ctx, M.ParseSocksaddrHostPort(metadata.String(), metadata.DstPort))',
-        'destination := metadata.Pure()\n\tc, err := t.client.CreateProxy(ctx, M.ParseSocksaddrHostPort(destination.String(), destination.DstPort))')
+        '''destination, err := t.hmflowTCPDestination(ctx, metadata)
+    if err != nil { return nil, err }
+    c, err := t.client.CreateProxy(ctx, destination)''')
+replace('adapter/outbound/anytls.go', 'return NewPacketConn(N.NewThreadSafePacketConn(uot.NewLazyConn(c, uot.Request{Destination: destination})), t), nil',
+        '''var packets net.PacketConn = N.NewThreadSafePacketConn(uot.NewLazyConn(c, uot.Request{Destination: destination}))
+    if t.option.HMIPv4Only { packets = hmflowIPv4PacketConn{packets} }
+    return NewPacketConn(packets, t), nil''')
+(root / 'adapter/outbound/hmflow_ipv4.go').write_bytes((pathlib.Path(__file__).parent / 'hmflow_ipv4.go').read_bytes())
+
+# 业务 DNS 的地址族限制不影响线路和上游代理的引导解析。
+replace('dns/resolver.go', 'ProxyServerPolicy    []Policy', 'ProxyServerPolicy    []Policy\n\tHMFlowBootstrapIPv6 bool')
+replace('dns/resolver.go', 'rs.ProxyResolver = &Resolver{\n\t\t\tipv6:        config.IPv6,',
+        'rs.ProxyResolver = &Resolver{\n\t\t\tipv6:        config.HMFlowBootstrapIPv6,')
+replace('hub/executor/executor.go', 'ProxyServerPolicy:    c.ProxyServerPolicy,',
+        'ProxyServerPolicy:    c.ProxyServerPolicy,\n\t\tHMFlowBootstrapIPv6: generalIPv6,')
+replace('dns/middleware.go', 'return compose(middlewares, withResolver(resolver, mapper.ipv6))', '''next := compose(middlewares, withResolver(resolver, mapper.ipv6))
+    if mapper.ipv6 { return next }
+    return func(ctx *icontext.DNSContext, r *D.Msg) (*D.Msg, error) {
+        if r.Question[0].Qtype == D.TypeAAAA { return handleMsgWithEmptyAnswer(r), nil }
+        return next(ctx, r)
+    }''')
 replace('transport/vmess/tls.go', 'type TLSConfig struct {', '''type TLSConfig struct {
     HMRootPEM string
     HMSPKI string
@@ -100,7 +120,7 @@ replace('transport/anytls/client.go', '\tb := buf.NewPacket()', '\tstop := conte
 with (root / 'transport/anytls/hmflow_health.go').open('w', encoding='utf-8', newline='\n') as output:
     output.write((pathlib.Path(__file__).parent / 'hmflow_health.go').read_text(encoding='utf-8'))
 replace('adapter/outbound/anytls.go', '\t"context"', '\t"context"\n\t"encoding/json"\n\t"fmt"')
-for destination in ['M.ParseSocksaddrHostPort(destination.String(), destination.DstPort)', 'uot.RequestDestination(2)']:
+for destination in ['destination', 'uot.RequestDestination(2)']:
     old = 'c, err := t.client.CreateProxy(ctx, ' + destination + ')\n\tif err != nil {\n\t\treturn nil, err'
     new = old.replace('return nil, err', 't.hmflowFailure(ctx)\n\t\treturn nil, err')
     replace('adapter/outbound/anytls.go', old, new)

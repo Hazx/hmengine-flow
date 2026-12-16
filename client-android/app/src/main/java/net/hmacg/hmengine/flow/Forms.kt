@@ -42,6 +42,11 @@ fun portInput(value: String) = value.filter { it in '0'..'9' }.take(5).let { if 
                     Field("服务端地址", line.host, { line = line.copy(host = it) })
                     Field("服务端口", port, { port = portInput(it) }, numeric = true)
                     Field("远端 DNS（选填，默认 223.5.5.5）", line.remoteDns, { line = line.copy(remoteDns = it) })
+                    Toggle("允许 IPv6 解析和连接", line.allowIPv6) { line = line.copy(allowIPv6 = it) }
+                    if (!line.allowIPv6 && ':' in line.remoteDns) {
+                        Text("关闭 IPv6 时，请将远端 DNS 改为 IPv4 地址", color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall)
+                    }
                     Field("服务密码", line.password, { line = line.copy(password = it) }, password = true)
                     Field("TLS 服务端名称", line.sni, { line = line.copy(sni = it) })
                     Choice("服务端身份验证", line.trust, listOf("certificate" to "服务器证书", "system" to "系统信任", "pin" to "固定公钥指纹")) { line = line.copy(trust = it) }
@@ -54,7 +59,15 @@ fun portInput(value: String) = value.filter { it in '0'..'9' }.take(5).let { if 
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = close) { Text("取消") }
-                    Button(onClick = { try { save(line.copy(port = port.toIntOrNull() ?: 0).checked()) } catch (e: Exception) { error = e.message ?: "线路配置无效" } }) { Text("保存线路") }
+                    Button(onClick = {
+                        try {
+                            val checked = line.copy(port = port.toIntOrNull() ?: 0).checked()
+                            checked.checkedRemoteDns()
+                            save(checked)
+                        } catch (e: Exception) {
+                            error = e.message ?: "线路配置无效"
+                        }
+                    }) { Text("保存线路") }
                 }
             }
         }

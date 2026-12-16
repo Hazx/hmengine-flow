@@ -4,7 +4,7 @@ HMengine-Flow 安卓客户端使用 Kotlin + Jetpack Compose 提供原生界面�
 
 [返回项目介绍](../README.md) · [服务端说明](../server-docker/README.md)
 
-项目版本：`1.0.8`。应用 ID：`net.hmacg.hmengine.flow`。
+项目版本：`1.0.9`。应用 ID：`net.hmacg.hmengine.flow`。
 
 # 支持平台
 
@@ -96,6 +96,8 @@ APK 附带规则快照。自动更新默认开启，间隔默认 24 小时，可
 
 每条线路可填写“远端 DNS”，留空使用 `223.5.5.5`。客户端接管的普通 DNS 查询通过当前 AnyTLS 线路发送，由远端服务连接该 DNS 的 53 端口。优先使用经 UoT 承载的 UDP，失败时通过同一线路改用 TCP。远端 DNS 需从服务端可达，并符合服务端的目标地址限制。
 
+线路默认关闭“允许 IPv6 解析和连接”。关闭时，业务 DNS 返回 IPv4 地址，经线路转发的 IPv6 TCP 和 UDP 请求会被拒绝，远端 DNS 须填 IPv4 地址。开启后可解析及代理 IPv6，服务端容器需要有可用的 IPv6 出站。线路地址的引导解析独立于该开关。
+
 可统一配置上游 HTTP CONNECT 代理，支持无认证和 Basic 认证，所有线路共用。仅能通过上游联网时，优先填写上游代理 IP，避免上游名称依赖本机引导 DNS。
 
 日志级别支持 `info`、`warn`、`error`，默认 `warn`。“设置 → 查看日志”可查看连接诊断、测速及规则更新事件。日志保存在应用私有目录，最多 20 MB，超限时淘汰最早的记录。退出后再次打开应用，保留的日志会标为“上一次运行的日志”，首次点击“连接”时清空旧日志并开始记录。长按文字可选择并复制，点击“清除日志”可手动清空。
@@ -162,8 +164,8 @@ bash build.sh --variant release
 签名容器完成 16KB ZIP 对齐、签名校验、所有原生库的 ARM64 ABI、ELF 与 16KB LOAD 段对齐检查、核心库的 JNI 导出检查及应用 ID/版本/SDK 检查。产物位于 `output/`：
 
 ```text
-HMengine-Flow-1.0.8-android-arm64.apk
-HMengine-Flow-1.0.8-android-arm64.apk.sha256
+HMengine-Flow-1.0.9-android-arm64.apk
+HMengine-Flow-1.0.9-android-arm64.apk.sha256
 ```
 
 Debug 文件名增加 `-debug`，测试签名密钥保存在 `.cache/signing/debug.jks` 并复用。Debug 与 Release 使用相同应用 ID、不同签名，切换签名不能直接覆盖安装。正式更新使用同一签名密钥并递增版本代码。

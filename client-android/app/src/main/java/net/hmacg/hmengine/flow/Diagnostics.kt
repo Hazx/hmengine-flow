@@ -15,6 +15,7 @@ internal enum class ConnectionFailure(val code: String, val description: String)
     RULES("rules", "初始化分流规则失败"),
     VPN("vpn", "无法启动系统 VPN，请检查 VPN 授权"),
     DNS("dns", "无法解析服务端或上游代理地址"),
+    REMOTE_DNS_IPV6("remote-dns-ipv6", "关闭 IPv6 时，请将远端 DNS 改为 IPv4 地址"),
     DIAL("dial", "无法连接服务端或上游代理，请检查网络和端口"),
     TLS("tls", "TLS 握手失败，请检查证书、服务端名称和设备时间"),
     HEARTBEAT("heartbeat", "AnyTLS 认证心跳失败，请检查服务密码及服务端兼容性"),

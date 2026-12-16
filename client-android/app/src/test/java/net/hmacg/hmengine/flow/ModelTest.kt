@@ -53,7 +53,7 @@ class ModelTest {
     }
     @Test fun legacyLinesDefaultToRemoteDnsAndEachLineKeepsItsOwnAddress() {
         val first = line().copy(remoteDns = "8.8.8.8")
-        val second = line().copy(remoteDns = "2606:4700:4700::1111")
+        val second = line().copy(remoteDns = "2606:4700:4700::1111", allowIPv6 = true)
         val settings = AppConfig(lines = listOf(first, second), selected = first.id, dns = "9.9.9.9", dnsMode = "tcp")
         assertEquals(settings, AppConfig.parse(settings.json()))
         val legacy = settings.json().apply { getJSONArray("lines").getJSONObject(0).remove("remoteDns") }
@@ -68,6 +68,25 @@ class ModelTest {
         for (invalid in listOf("dns.example.com", "8.8.8.8/32", "8.8.8.256", "8.8.8.8:53")) {
             assertThrows(IllegalArgumentException::class.java) { first.copy(remoteDns = invalid).checked() }
         }
+    }
+    @Test fun ipv6IsOptInPerLineAndDoesNotChangeBootstrapDns() {
+        val v4 = line()
+        val v6 = line().copy(allowIPv6 = true, remoteDns = "2606:4700:4700::1111")
+        val settings = AppConfig(lines = listOf(v4, v6), selected = v4.id, dns = "2001:4860:4860::8888")
+        val legacy = settings.json().apply { getJSONArray("lines").getJSONObject(0).remove("allowIPv6") }
+        assertFalse(AppConfig.parse(legacy).lines.first().allowIPv6)
+        val off = JSONObject(CoreConfig.make(settings, "/private"))
+        val on = JSONObject(CoreConfig.make(settings.copy(selected = v6.id), "/private"))
+        assertTrue(off.getBoolean("ipv6"))
+        assertFalse(off.getJSONObject("dns").getBoolean("ipv6"))
+        assertTrue(on.getJSONObject("dns").getBoolean("ipv6"))
+        assertTrue(off.getJSONArray("proxies").getJSONObject(0).getBoolean("hmflow-ipv4-only"))
+        assertFalse(on.getJSONArray("proxies").getJSONObject(0).getBoolean("hmflow-ipv4-only"))
+        assertEquals(off.getJSONObject("dns").getJSONArray("proxy-server-nameserver").toString(),
+            on.getJSONObject("dns").getJSONArray("proxy-server-nameserver").toString())
+        val incompatible = settings.copy(lines = listOf(v6.copy(allowIPv6 = false)), selected = v6.id)
+        assertEquals(ConnectionFailure.REMOTE_DNS_IPV6,
+            assertThrows(ConnectionException::class.java) { CoreConfig.make(incompatible, "/private") }.failure)
     }
     @Test fun editingInactiveLinesDoesNotChangeRunningCoreConfiguration() {
         val current=line();val c=AppConfig(lines=listOf(current),selected=current.id)

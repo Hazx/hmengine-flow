@@ -29,7 +29,9 @@ import (
 func TestHMFlowSplitDNS(t *testing.T) {
 	const lineHost = "line.hmflow.test."
 	const targetHost = "target.hmflow.test."
+	const bootstrapV6Host = "bootstrap-v6.hmflow.test."
 	targetIP := netip.MustParseAddr("203.0.113.10")
+	targetIPv6 := netip.MustParseAddr("2001:db8::10")
 	local, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -42,6 +44,9 @@ func TestHMFlowSplitDNS(t *testing.T) {
 		answer := new(D.Msg).SetReply(q)
 		if question.Name == lineHost && question.Qtype == D.TypeA {
 			answer.Answer = []D.RR{&D.A{Hdr: D.RR_Header{Name: lineHost, Rrtype: D.TypeA, Class: D.ClassINET}, A: net.IPv4(127, 0, 0, 1)}}
+		}
+		if question.Name == bootstrapV6Host && question.Qtype == D.TypeAAAA {
+			answer.Answer = []D.RR{&D.AAAA{Hdr: D.RR_Header{Name: bootstrapV6Host, Rrtype: D.TypeAAAA, Class: D.ClassINET}, AAAA: targetIPv6.AsSlice()}}
 		}
 		_ = w.WriteMsg(answer)
 	})}
@@ -88,11 +93,12 @@ func TestHMFlowSplitDNS(t *testing.T) {
 	raw, err := json.Marshal(map[string]any{
 		"proxies": []map[string]any{{
 			"name": "line", "type": "anytls", "server": "line.hmflow.test", "port": line.Addr().(*net.TCPAddr).Port,
-			"password": "test-password", "sni": "example.com", "hmflow-root-pem": string(cert), "hmflow-min-tls": true, "udp": true,
+			"password": "test-password", "sni": "example.com", "hmflow-root-pem": string(cert), "hmflow-min-tls": true,
+			"udp": true, "hmflow-ipv4-only": true,
 		}},
 		"proxy-groups": []map[string]any{{"name": "FLOW", "type": "select", "proxies": []string{"line"}}},
 		"dns": map[string]any{
-			"enable": true, "enhanced-mode": "redir-host",
+			"enable": true, "ipv6": false, "enhanced-mode": "redir-host",
 			"nameserver":              []string{"udp://8.8.8.8:53#FLOW&hmflow-dns=udp-tcp"},
 			"default-nameserver":      []string{"tcp://" + local.Addr().String() + "#hmflow-dns=tcp"},
 			"proxy-server-nameserver": []string{"tcp://" + local.Addr().String() + "#hmflow-dns=tcp"},
@@ -107,13 +113,30 @@ func TestHMFlowSplitDNS(t *testing.T) {
 	}
 	oldProxies, oldProviders := tunnel.Proxies(), tunnel.Providers()
 	updateProxies(cfg.Proxies, cfg.Providers)
-	updateDNS(cfg.DNS, false)
+	updateDNS(cfg.DNS, true)
 	defer updateProxies(oldProxies, oldProviders)
 	defer updateDNS(&config.DNS{}, false)
 	defer cfg.Proxies["line"].Close()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
+	aaaa := new(D.Msg).SetQuestion(targetHost, D.TypeAAAA)
+	if reply, err := resolver.DefaultService.ServeMsg(ctx, aaaa); err != nil || reply.Rcode != D.RcodeSuccess || len(reply.Answer) != 0 {
+		t.Fatalf("IPv4-only line exposed an AAAA result: %v, %v", reply, err)
+	}
+	ips, err := resolver.ProxyServerHostResolver.LookupIPv6(ctx, "bootstrap-v6.hmflow.test")
+	if err != nil || len(ips) != 1 || ips[0] != targetIPv6 {
+		t.Fatalf("bootstrap AAAA changed: %v, %v", ips, err)
+	}
+	v6 := &C.Metadata{DstIP: targetIPv6, DstPort: 443}
+	if conn, err := cfg.Proxies["FLOW"].DialContext(ctx, v6); err == nil {
+		conn.Close()
+		t.Fatal("IPv6 TCP target was forwarded")
+	}
+	if conn, err := cfg.Proxies["FLOW"].ListenPacketContext(ctx, v6); err == nil {
+		conn.Close()
+		t.Fatal("IPv6 UDP target was forwarded")
+	}
 	response, err := resolver.DefaultResolver.ExchangeContext(ctx, new(D.Msg).SetQuestion(targetHost, D.TypeA))
 	if err != nil {
 		t.Fatal(err)
@@ -145,9 +168,19 @@ func TestHMFlowSplitDNS(t *testing.T) {
 		t.Fatal("line did not use the bootstrap resolver")
 	}
 	for len(localQueries) > 0 {
-		if got := <-localQueries; got != lineHost {
+		if got := <-localQueries; got != lineHost && got != bootstrapV6Host {
 			t.Fatalf("business query used bootstrap resolver: %s", got)
 		}
+	}
+	cfg.DNS.IPv6 = true
+	updateDNS(cfg.DNS, true)
+	response, err = resolver.DefaultService.ServeMsg(ctx, aaaa)
+	if err != nil || len(response.Answer) != 1 {
+		t.Fatalf("IPv6-enabled DNS did not return an answer: %v, %v", response, err)
+	}
+	answer6, ok := response.Answer[0].(*D.AAAA)
+	if !ok || !answer6.AAAA.Equal(net.IP(targetIPv6.AsSlice())) {
+		t.Fatalf("unexpected AAAA answer: %v", response.Answer)
 	}
 }
 
@@ -185,6 +218,9 @@ func handleSplitDNSStream(stream *session.Stream, host string, targetIP netip.Ad
 	answer := new(D.Msg).SetReply(query)
 	if transport == "udp" {
 		answer.Truncated = true
+	} else if query.Question[0].Qtype == D.TypeAAAA {
+		answer.Answer = []D.RR{&D.AAAA{Hdr: D.RR_Header{Name: host, Rrtype: D.TypeAAAA, Class: D.ClassINET},
+			AAAA: net.ParseIP("2001:db8::10")}}
 	} else {
 		answer.Answer = []D.RR{&D.A{Hdr: D.RR_Header{Name: host, Rrtype: D.TypeA, Class: D.ClassINET}, A: net.IP(targetIP.AsSlice())}}
 	}

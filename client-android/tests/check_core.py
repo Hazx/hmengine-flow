@@ -20,6 +20,8 @@ with tempfile.TemporaryDirectory(prefix='hmflow-android-core-') as directory:
     subprocess.run([args.go, 'test', '-run', '^TestHMFlowHealthCode$', './transport/anytls'], cwd=source, check=True)
     shutil.copy(root / 'tests/hmflow_config_health_test.go', source / 'hub/executor/hmflow_config_health_test.go')
     shutil.copy(root / 'tests/hmflow_split_dns_test.go', source / 'hub/executor/hmflow_split_dns_test.go')
+    shutil.copy(root / 'tests/hmflow_ipv4_test.go', source / 'adapter/outbound/hmflow_ipv4_test.go')
+    subprocess.run([args.go, 'test', '-run', '^TestHMFlowIPv4', './adapter/outbound'], cwd=source, check=True)
     subprocess.run([args.go, 'test', '-run', '^TestHMFlow(ParsedAnyTLSHealth|SplitDNS)$', './hub/executor'], cwd=source, check=True)
     folder = source / 'listener/sing_tun'
     code = (folder / 'hmflow_fd_android.go').read_text().replace('//go:build android', '//go:build !android').replace('hmflowTunNew(', 'hmflowImportedTunNew(')
