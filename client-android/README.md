@@ -4,7 +4,7 @@ HMengine-Flow 安卓客户端使用 Kotlin + Jetpack Compose 提供原生界面�
 
 [返回项目介绍](../README.md) · [服务端说明](../server-docker/README.md)
 
-项目版本：`1.0.7`。应用 ID：`net.hmacg.hmengine.flow`。
+项目版本：`1.0.8`。应用 ID：`net.hmacg.hmengine.flow`。
 
 # 支持平台
 
@@ -41,6 +41,10 @@ Android NDK | 30.0.16248370
 在线路页面添加名称、服务端地址、端口、服务密码及证书信任参数。服务端口范围为 `1～65535`，默认 `8443`。
 
 Android 每个用户或工作资料同一时间只能使用一个代理。应用修改后是否进入代理由当前用户资料内的应用名单决定；共享 UID 的应用还受系统 UID 行为影响。
+
+## 快捷设置开关
+
+下拉打开 Android 快捷设置，进入编辑模式并添加“HMFL”。点击可连接上次选定的线路或断开当前连接，长按打开 HMengine-Flow。没有线路时，从 App 添加线路。需要系统授权时，开关会打开 App 完成授权。
 
 ## 服务器证书
 
@@ -158,8 +162,8 @@ bash build.sh --variant release
 签名容器完成 16KB ZIP 对齐、签名校验、所有原生库的 ARM64 ABI、ELF 与 16KB LOAD 段对齐检查、核心库的 JNI 导出检查及应用 ID/版本/SDK 检查。产物位于 `output/`：
 
 ```text
-HMengine-Flow-1.0.7-android-arm64.apk
-HMengine-Flow-1.0.7-android-arm64.apk.sha256
+HMengine-Flow-1.0.8-android-arm64.apk
+HMengine-Flow-1.0.8-android-arm64.apk.sha256
 ```
 
 Debug 文件名增加 `-debug`，测试签名密钥保存在 `.cache/signing/debug.jks` 并复用。Debug 与 Release 使用相同应用 ID、不同签名，切换签名不能直接覆盖安装。正式更新使用同一签名密钥并递增版本代码。

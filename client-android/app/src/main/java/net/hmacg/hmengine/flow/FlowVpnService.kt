@@ -21,6 +21,10 @@ import java.io.File
 import org.json.JSONObject
 
 class FlowVpnService : VpnService() {
+    companion object {
+        internal const val EXTRA_START_FROM_TILE = "net.hmacg.hmengine.flow.FROM_QUICK_SETTINGS"
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val operations = Session.operations
     private val repo get() = (application as FlowApp).repository
@@ -62,6 +66,7 @@ class FlowVpnService : VpnService() {
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action ?: return START_NOT_STICKY
+        if (action == "connect" && Session.state.value.phase != "off") return START_NOT_STICKY
         if (action in listOf("connect", "apply", "reconnect")) {
             try {
                 startForeground(1, notification("正在连接…"), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
@@ -75,10 +80,17 @@ class FlowVpnService : VpnService() {
                 return START_NOT_STICKY
             }
         }
-        command(action)
+        if (action == "connect") {
+            Session.state.value = ConnectionState("connecting", repo.config.value.selected, busy = true)
+        }
+        command(action, startLogSession = intent.getBooleanExtra(EXTRA_START_FROM_TILE, false))
         return START_NOT_STICKY
     }
-    private fun command(action: String) {
+    internal fun disconnectFromTile() {
+        if (Session.owner === this && Session.state.value.phase in listOf("on", "connecting")) command("disconnect")
+    }
+
+    private fun command(action: String, startLogSession: Boolean = false) {
         if (action == "remember") {
             scope.launch { operations.withLock {
                 val c = repo.config.value; val old = active
@@ -106,6 +118,10 @@ class FlowVpnService : VpnService() {
                     Diagnostics.info(repo.config.value.logLevel, "VPN 已断开")
                     stopSelf()
                     return@withLock
+                }
+                if (startLogSession) {
+                    Diagnostics.log.openSession()
+                    Diagnostics.log.beginConnection()
                 }
                 val previous = active
                 Diagnostics.info(repo.config.value.logLevel, when (action) {

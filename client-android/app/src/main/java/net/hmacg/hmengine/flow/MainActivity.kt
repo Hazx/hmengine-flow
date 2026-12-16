@@ -59,6 +59,7 @@ class MainActivity : ComponentActivity() {
         val repo = (application as FlowApp).repository
         val c by repo.config.collectAsStateWithLifecycle()
         val session by Session.state.collectAsStateWithLifecycle()
+        val tileConnectRequest by Session.tileConnectRequest.collectAsStateWithLifecycle()
         var tab by remember { mutableIntStateOf(0) }
         var editing by remember { mutableStateOf<Line?>(null) }
         var editor by remember { mutableStateOf(false) }
@@ -126,6 +127,13 @@ class MainActivity : ComponentActivity() {
                 } else {
                     requestVpn()
                 }
+            }
+        }
+        LaunchedEffect(tileConnectRequest) {
+            if (tileConnectRequest && Session.tileConnectRequest.compareAndSet(true, false) &&
+                Session.state.value.phase == "off") {
+                tab = 0
+                connect()
             }
         }
         LaunchedEffect(session.message) { if (session.message.isNotEmpty()) { val message = session.message; snackbar.showSnackbar(message); if (Session.state.value.message == message) Session.state.value = Session.state.value.copy(message = "") } }

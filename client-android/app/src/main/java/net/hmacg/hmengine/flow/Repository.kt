@@ -24,7 +24,13 @@ class FlowApp : Application() {
 }
 data class ConnectionState(val phase: String = "off", val lineId: String = "", val latency: Int? = null,
     val busy: Boolean = false, val message: String = "")
-object Session { val state = MutableStateFlow(ConnectionState()); val operations = kotlinx.coroutines.sync.Mutex(); val tokens = java.util.concurrent.atomic.AtomicLong(); @Volatile var owner: Any? = null }
+object Session {
+    val state = MutableStateFlow(ConnectionState())
+    val operations = kotlinx.coroutines.sync.Mutex()
+    val tokens = java.util.concurrent.atomic.AtomicLong()
+    internal val tileConnectRequest = MutableStateFlow(false)
+    @Volatile var owner: Any? = null
+}
 class Repository(private val context: Context) {
     val directory = File(context.filesDir, "flow").apply { mkdirs() }
     private val file = AtomicFile(File(directory, "config.enc"))
@@ -44,8 +50,8 @@ class Repository(private val context: Context) {
             val data = file.readFully(); require(data.size >= 29 && data.size <= 4 * 1024 * 1024)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, data.copyOfRange(1, 13))); require(data[0] == 1.toByte())
-            val c = AppConfig.parse(JSONObject(String(cipher.doFinal(data.copyOfRange(13, data.size)), Charsets.UTF_8)))
-            c.copy(selected = c.lines.firstOrNull { it.id == c.lastConnected }?.id ?: c.lines.firstOrNull()?.id.orEmpty())
+            AppConfig.parse(JSONObject(String(cipher.doFinal(data.copyOfRange(13, data.size)), Charsets.UTF_8)))
+                .restoreSelection()
         } catch (_: Exception) { loadError = "配置读取失败，原文件已保留；请检查应用存储与密钥"; AppConfig() }
     }
     @Synchronized fun save(c: AppConfig) {

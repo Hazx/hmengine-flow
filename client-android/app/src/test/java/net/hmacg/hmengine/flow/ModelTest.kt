@@ -10,6 +10,16 @@ class ModelTest {
         val l=line(); val c=AppConfig(lines=listOf(l),selected=l.id,lastConnected=l.id,appMode="include",packages=setOf("com.example.browser"))
         assertEquals(c,AppConfig.parse(c.json()));assertEquals("warn",c.logLevel);assertEquals("udp-tcp",c.dnsMode)
     }
+    @Test fun restoresLastSelectionEvenWhenAnotherLineWasLastConnected() {
+        val connected = line()
+        val selected = line()
+        val config = AppConfig(lines = listOf(connected, selected), selected = selected.id, lastConnected = connected.id)
+        assertEquals(selected.id, AppConfig.parse(config.json()).restoreSelection().selected)
+        assertEquals(connected.id, config.copy(selected = "").restoreSelection().selected)
+        assertEquals(connected.id, config.copy(lines = listOf(connected)).restoreSelection().selected)
+        assertEquals(selected.id, AppConfig(lines = listOf(selected)).restoreSelection().selected)
+        assertEquals("", AppConfig().restoreSelection().selected)
+    }
     @Test fun portsAndNamesAreValidated() {
         for (port in listOf(0,65536,-1)) assertThrows(IllegalArgumentException::class.java) { line().copy(port=port).checked() }
         assertEquals(65535,line().copy(port=65535).checked().port)

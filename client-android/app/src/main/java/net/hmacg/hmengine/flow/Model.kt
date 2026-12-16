@@ -91,6 +91,11 @@ data class AppConfig(val lines: List<Line> = emptyList(), val selected: String =
     val dns: String = defaultDnsAddress, val dnsMode: String = "udp-tcp", val logLevel: String = "warn",
     val upstreamEnabled: Boolean = false, val upstreamHost: String = "", val upstreamPort: Int = 8080,
     val upstreamUsername: String = "", val upstreamPassword: String = "") {
+    internal fun restoreSelection(): AppConfig {
+        val preferred = lines.firstOrNull { it.id == selected } ?: lines.firstOrNull { it.id == lastConnected }
+        return copy(selected = preferred?.id ?: lines.firstOrNull()?.id.orEmpty())
+    }
+
     fun checked(): AppConfig {
         require(lines.size <= 200 && lines.map { it.id }.distinct().size == lines.size) { "最多保存 200 条不同线路" }
         lines.forEach { require(it.id.matches(Regex("[a-f0-9-]{16,64}"))) { "线路 ID 无效" }; it.checked() }
